@@ -1,0 +1,240 @@
+import { useCallback, useEffect, useState } from 'react';
+import { GameTable } from '../components/GameTable';
+import { VoiceControls } from '../components/VoiceControls';
+import { getFirebase, type FirebaseContext } from './firebase';
+import { createRoom, joinRoom } from './roomApi';
+import { RoomEntry } from './RoomEntry';
+import { RoomLobby } from './RoomLobby';
+import { useOnlineRoom } from './useOnlineRoom';
+import { useVoiceChat } from './voiceChat';
+
+export interface OnlineFlowProps {
+  playerName: string;
+  initialRoomCode: string | null;
+  onChangeName: (name: string) => void;
+  onExit: () => void;
+}
+
+function updateRoomUrl(code: string | null) {
+  try {
+    const url = new URL(window.location.href);
+    if (code) {
+      url.searchParams.set('room', code);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.pathname + url.search);
+  } catch {
+    // ignore
+  }
+}
+
+export default function OnlineFlow({
+  playerName,
+  initialRoomCode,
+  onChangeName,
+  onExit,
+}: OnlineFlowProps) {
+  const [fb, setFb] = useState<FirebaseContext | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
+  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getFirebase()
+      .then((ctx) => {
+        if (!cancelled) setFb(ctx);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setInitError(err instanceof Error ? err.message : 'Gagal menyambung ke Firebase.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-rejoin if URL had ?room=CODE
+  useEffect(() => {
+    if (!fb || !initialRoomCode || activeCode) return;
+    setBusy(true);
+    joinRoom(fb.db, initialRoomCode, fb.uid, playerName)
+      .then((joinedCode) => {
+        setActiveCode(joinedCode);
+        updateRoomUrl(joinedCode);
+      })
+      .catch((err) => {
+        setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+      })
+      .finally(() => setBusy(false));
+  }, [fb, initialRoomCode, activeCode, playerName]);
+
+  const handleCreateRoom = useCallback(async () => {
+    if (!fb) return;
+    setBusy(true);
+    setEntryError(null);
+    try {
+      const code = await createRoom(fb.db, fb.uid, playerName);
+      updateRoomUrl(code);
+      setActiveCode(code);
+    } catch (err) {
+      setEntryError(err instanceof Error ? err.message : 'Gagal mencipta bilik.');
+    } finally {
+      setBusy(false);
+    }
+  }, [fb, playerName]);
+
+  const handleJoinRoom = useCallback(
+    async (rawCode: string) => {
+      if (!fb) return;
+      setBusy(true);
+      setEntryError(null);
+      try {
+        const code = await joinRoom(fb.db, rawCode, fb.uid, playerName);
+        updateRoomUrl(code);
+        setActiveCode(code);
+      } catch (err) {
+        setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [fb, playerName]
+  );
+
+  if (initError) {
+    return (
+      <div className="felt-surface min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 text-center gap-4">
+        <p className="text-sm font-bold text-rose-200 max-w-xs">{initError}</p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="px-4 py-2 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+        >
+          Kembali ke Menu
+        </button>
+      </div>
+    );
+  }
+
+  if (!fb) {
+    return (
+      <div className="felt-surface min-h-[100dvh] w-full flex items-center justify-center text-emerald-100 font-bold text-sm">
+        Menyambung ke pelayan...
+      </div>
+    );
+  }
+
+  if (!activeCode) {
+    return (
+      <RoomEntry
+        playerName={playerName}
+        initialCode={initialRoomCode ?? ''}
+        busy={busy}
+        error={entryError}
+        onChangeName={onChangeName}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        onBack={onExit}
+      />
+    );
+  }
+
+  return (
+    <ActiveRoomView
+      fb={fb}
+      code={activeCode}
+      onClosedByHost={() => {
+        updateRoomUrl(null);
+        setActiveCode(null);
+        setEntryError('Bilik telah ditutup oleh host');
+      }}
+      onLeaveToEntry={() => {
+        updateRoomUrl(null);
+        setActiveCode(null);
+      }}
+    />
+  );
+}
+
+function ActiveRoomView({
+  fb,
+  code,
+  onClosedByHost,
+  onLeaveToEntry,
+}: {
+  fb: FirebaseContext;
+  code: string;
+  onClosedByHost: () => void;
+  onLeaveToEntry: () => void;
+}) {
+  const room = useOnlineRoom(fb.db, code, fb.uid);
+  const voice = useVoiceChat(fb.db, code, fb.uid);
+
+  useEffect(() => {
+    if (room.closedByHost) {
+      voice.leave().catch(() => {});
+      onClosedByHost();
+    }
+  }, [room.closedByHost, onClosedByHost, voice]);
+
+  const handleExit = async () => {
+    await voice.leave().catch(() => {});
+    await room.exitRoom();
+    onLeaveToEntry();
+  };
+
+  if (!room.meta) {
+    return (
+      <div className="felt-surface min-h-[100dvh] w-full flex items-center justify-center text-emerald-100 font-bold text-sm">
+        Memuatkan bilik {code}...
+      </div>
+    );
+  }
+
+  if (room.meta.status === 'playing' && room.view) {
+    return (
+      <GameTable
+        view={room.view}
+        myId={fb.uid}
+        canRestart={room.isHost}
+        handLocked={room.handLocked}
+        presence={room.presence}
+        speakingIds={voice.speakingIds}
+        voiceIds={voice.voiceIds}
+        topBarExtra={<VoiceControls voice={voice} compact />}
+        banner={
+          room.hostOffline ? (
+            <div className="w-full shrink-0 bg-amber-500/90 text-slate-950 text-[11px] font-black text-center py-1 px-3">
+              Host terputus sambungan — menunggu...
+            </div>
+          ) : null
+        }
+        onPlayCard={room.playMyCard}
+        onPlayAgain={() => {
+          room.startOrRestartGame().catch(() => {});
+        }}
+        onExit={handleExit}
+      />
+    );
+  }
+
+  return (
+    <RoomLobby
+      code={code}
+      uid={fb.uid}
+      meta={room.meta}
+      members={room.members}
+      isHost={room.isHost}
+      voice={voice}
+      onChangeBots={room.updateBots}
+      onStartGame={() => {
+        room.startOrRestartGame().catch(() => {});
+      }}
+      onLeave={handleExit}
+    />
+  );
+}

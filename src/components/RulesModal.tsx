@@ -1,0 +1,108 @@
+import { X } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+
+interface RulesModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function RulesModal({ open, onClose }: RulesModalProps) {
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Peraturan Permainan Kabin"
+            initial={{ y: 40, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 40, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg max-h-[86dvh] rounded-t-3xl sm:rounded-3xl bg-emerald-950 border border-emerald-400/25 shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-emerald-400/15">
+              <div>
+                <h2 className="text-lg font-black text-white">Peraturan Permainan Kabin</h2>
+                <p className="text-xs text-emerald-200/75">Versi Asal (&ldquo;Potong&rdquo;)</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup"
+                onClick={onClose}
+                className="w-8 h-8 rounded-full bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-sm text-emerald-100/90 leading-relaxed">
+              <div>
+                <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-1">
+                  1. Dek &amp; Susunan Nilai Kad
+                </h3>
+                <p>
+                  Menggunakan 52 kad standard (tanpa Joker) yang diagihkan habis kepada 3–8 pemain. Nilai kad dari tertinggi ke terendah:
+                </p>
+                <p className="mt-1 font-bold text-white text-xs bg-emerald-900/60 px-3 py-1.5 rounded-lg border border-emerald-400/15">
+                  A &gt; K &gt; Q &gt; J &gt; 10 &gt; 9 &gt; 8 &gt; 7 &gt; 6 &gt; 5 &gt; 4 &gt; 3 &gt; 2
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-1">
+                  2. Pusingan 1 (Pusingan Selamat)
+                </h3>
+                <p>
+                  Pemegang <span className="font-bold text-white">Ace Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah jam dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Potong/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang A♠ mengetuai Pusingan 2.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-1">
+                  3. Pusingan Biasa &amp; Ikut Bunga
+                </h3>
+                <p>
+                  Ketua pusingan memilih sebarang kad untuk menetapkan <span className="font-bold text-white">Bunga Semasa</span>. Pemain seterusnya wajib mengikut bunga tersebut jika ada. Jika semua pemain berjaya mengikut bunga, semua kad di meja dibuang (<span className="font-bold text-white">Buang Kad</span>) dan pemain dengan kad tertinggi menjadi ketua pusingan seterusnya.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-extrabold text-rose-400 text-xs uppercase tracking-wider mb-1">
+                  4. &ldquo;POTONG!&rdquo; (Kutip Semua Kad)
+                </h3>
+                <p>
+                  Mulai Pusingan 2, jika seorang pemain TIADA kad bunga semasa, dia boleh meletakkan sebarang kad bunga lain untuk <span className="font-bold text-rose-300">POTONG</span>. Pusingan berhenti serta-merta! Pemain yang meletakkan <span className="font-bold text-white">kad bunga semasa paling tinggi</span> di atas meja wajib mengutip SEMUA kad di atas meja (termasuk kad pemotong) dan memulakan pusingan seterusnya.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-extrabold text-emerald-300 text-xs uppercase tracking-wider mb-1">
+                  5. Selamat &amp; KABIN!
+                </h3>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    Pemain yang menamatkan pusingan dengan 0 kad diisytiharkan <span className="font-bold text-emerald-300">Selamat!</span> dan keluar daripada giliran.
+                  </li>
+                  <li>
+                    <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda memotong pusingan itu, anda belum selamat dan perlu mengutip kad di meja.
+                  </li>
+                  <li>
+                    Pemain terakhir yang masih memegang kad diisytiharkan kalah — <span className="font-black text-rose-400">KABIN!</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

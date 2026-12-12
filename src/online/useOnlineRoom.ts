@@ -1,0 +1,369 @@
+import {
+  get,
+  onChildAdded,
+  onValue,
+  ref,
+  remove,
+  type Database,
+} from 'firebase/database';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BOT_PROFILES, playCard } from '../engine/rules';
+import type { Card, GameState, Player, RoundResolution, SeatInfo } from '../engine/types';
+import { useGameDriver } from '../game/useGameDriver';
+import {
+  leaveRoom,
+  publishGame,
+  sendAction,
+  setBotCount,
+  setupPresence,
+  startGame,
+  type RoomMember,
+  type RoomMeta,
+} from './roomApi';
+import { buildViewState, type PublicGameState } from './serialize';
+
+interface RawStatePayload {
+  json: string;
+  version: number;
+}
+
+interface RawHandPayload {
+  json: string;
+  version: number;
+}
+
+interface ActionPayload {
+  uid: string;
+  cardId: string;
+  ts: number;
+}
+
+export interface OnlineRoomHook {
+  meta: RoomMeta | null;
+  members: Record<string, RoomMember>;
+  isHost: boolean;
+  view: GameState | null;
+  presence: Record<string, boolean>;
+  handLocked: boolean;
+  hostOffline: boolean;
+  closedByHost: boolean;
+  playMyCard: (cardId: string) => void;
+  updateBots: (count: number) => void;
+  startOrRestartGame: () => Promise<void>;
+  exitRoom: () => Promise<void>;
+}
+
+export function useOnlineRoom(
+  db: Database,
+  code: string,
+  uid: string
+): OnlineRoomHook {
+  const [meta, setMeta] = useState<RoomMeta | null>(null);
+  const [members, setMembers] = useState<Record<string, RoomMember>>({});
+  const [pubState, setPubState] = useState<PublicGameState | null>(null);
+  const [pubVersion, setPubVersion] = useState<number>(-1);
+  const [myHand, setMyHand] = useState<Card[] | null>(null);
+  const [handVersion, setHandVersion] = useState<number>(-2);
+  const [view, setView] = useState<GameState | null>(null);
+
+  // Authoritative state for the host
+  const [hostState, setHostState] = useState<GameState | null>(null);
+  const [dealPaused, setDealPaused] = useState(false);
+  const versionRef = useRef<number>(0);
+  const lastPublishedSigRef = useRef<string>('');
+  const pendingActionVersionRef = useRef<number | null>(null);
+  const [handLocked, setHandLocked] = useState(false);
+
+  const isHost = meta?.hostUid === uid;
+  const closedByHost = meta?.status === 'closed';
+
+  // Presence tracking
+  useEffect(() => {
+    return setupPresence(db, code, uid);
+  }, [db, code, uid]);
+
+  // Subscribe to meta & members
+  useEffect(() => {
+    const unsubMeta = onValue(ref(db, `rooms/${code}/meta`), (snap) => {
+      setMeta(snap.exists() ? (snap.val() as RoomMeta) : null);
+    });
+    const unsubMembers = onValue(ref(db, `rooms/${code}/members`), (snap) => {
+      setMembers((snap.val() ?? {}) as Record<string, RoomMember>);
+    });
+    return () => {
+      unsubMeta();
+      unsubMembers();
+    };
+  }, [db, code]);
+
+  // Subscribe to public state and private hand once we are a member
+  const isMember = Boolean(members[uid]);
+  useEffect(() => {
+    if (!isMember) return;
+
+    const unsubState = onValue(ref(db, `rooms/${code}/state`), (snap) => {
+      if (!snap.exists()) return;
+      const payload = snap.val() as RawStatePayload;
+      try {
+        const parsed = JSON.parse(payload.json) as PublicGameState;
+        setPubState(parsed);
+        setPubVersion(payload.version);
+      } catch {
+        // ignore malformed json
+      }
+    });
+
+    const unsubHand = onValue(ref(db, `rooms/${code}/hands/${uid}`), (snap) => {
+      if (!snap.exists()) return;
+      const payload = snap.val() as RawHandPayload;
+      try {
+        const parsed = JSON.parse(payload.json) as Card[];
+        setMyHand(parsed);
+        setHandVersion(payload.version);
+      } catch {
+        // ignore malformed json
+      }
+    });
+
+    return () => {
+      unsubState();
+      unsubHand();
+    };
+  }, [db, code, uid, isMember]);
+
+  // View synchronization: only swap when state.version === hand.version
+  useEffect(() => {
+    if (!pubState || !myHand) return;
+    if (pubVersion === handVersion && pubVersion >= 0) {
+      setView(buildViewState(pubState, uid, myHand));
+      if (
+        pendingActionVersionRef.current !== null &&
+        pubVersion > pendingActionVersionRef.current
+      ) {
+        pendingActionVersionRef.current = null;
+        setHandLocked(false);
+      }
+    }
+  }, [pubState, myHand, pubVersion, handVersion, uid]);
+
+  // Safety timeout on pending hand lock (if an action was rejected/stale)
+  useEffect(() => {
+    if (!handLocked) return;
+    const t = window.setTimeout(() => {
+      pendingActionVersionRef.current = null;
+      setHandLocked(false);
+    }, 3000);
+    return () => window.clearTimeout(t);
+  }, [handLocked]);
+
+  // Host resume after refresh: load hostPrivate if status === 'playing' and hostState is null
+  useEffect(() => {
+    if (!isHost || meta?.status !== 'playing' || hostState !== null) return;
+
+    let cancelled = false;
+    (async () => {
+      const [privSnap, stateSnap] = await Promise.all([
+        get(ref(db, `rooms/${code}/hostPrivate`)),
+        get(ref(db, `rooms/${code}/state`)),
+      ]);
+      if (cancelled) return;
+      if (stateSnap.exists()) {
+        const sv = (stateSnap.val() as RawStatePayload).version ?? 0;
+        versionRef.current = Math.max(versionRef.current, sv);
+      }
+      if (privSnap.exists()) {
+        try {
+          const parsed = JSON.parse((privSnap.val() as { json: string }).json) as GameState;
+          lastPublishedSigRef.current = `${parsed.gameId}:${parsed.roundNumber}:${parsed.tableCards.length}:${parsed.phase}:${parsed.currentTurnIndex}`;
+          setHostState(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db, code, isHost, meta?.status, hostState]);
+
+  // Host: pause driver for 1500ms whenever a new gameId starts (deal animation)
+  useEffect(() => {
+    if (!isHost || !hostState) return;
+    if (hostState.roundNumber === 1 && hostState.tableCards.length === 0) {
+      setDealPaused(true);
+      const t = window.setTimeout(() => setDealPaused(false), 1500);
+      return () => window.clearTimeout(t);
+    }
+  }, [isHost, hostState?.gameId]);
+
+  // Host: publish state changes to RTDB
+  useEffect(() => {
+    if (!isHost || !hostState) return;
+    const sig = `${hostState.gameId}:${hostState.roundNumber}:${hostState.tableCards.length}:${hostState.phase}:${hostState.currentTurnIndex}`;
+    if (sig === lastPublishedSigRef.current) return;
+    lastPublishedSigRef.current = sig;
+
+    const nextVer = versionRef.current + 1;
+    versionRef.current = nextVer;
+    publishGame(db, code, hostState, nextVer).catch(() => {});
+  }, [db, code, isHost, hostState]);
+
+  // Host: process client actions from RTDB
+  useEffect(() => {
+    if (!isHost || meta?.status !== 'playing') return;
+
+    const actionsRef = ref(db, `rooms/${code}/actions`);
+    const unsub = onChildAdded(actionsRef, (snap) => {
+      const action = snap.val() as ActionPayload | null;
+      remove(snap.ref).catch(() => {});
+      if (!action || !action.uid || !action.cardId) return;
+
+      setHostState((prev) => {
+        if (!prev || prev.phase !== 'playing') return prev;
+        try {
+          return playCard(prev, action.uid, action.cardId);
+        } catch {
+          return prev;
+        }
+      });
+    });
+
+    return () => unsub();
+  }, [db, code, isHost, meta?.status]);
+
+  // Host: drive bots, disconnected human players, and round resolution
+  const membersRef = useRef(members);
+  membersRef.current = members;
+
+  const getAutoDelay = useCallback(
+    (player: Player): number | null => {
+      if (!player.isHuman) {
+        return 650 + Math.floor(Math.random() * 250);
+      }
+      if (player.id !== uid) {
+        const mem = membersRef.current[player.id];
+        if (!mem || mem.online !== true) {
+          return 12000;
+        }
+      }
+      return null;
+    },
+    [uid]
+  );
+
+  const resolveDelay = useCallback((res: RoundResolution): number => {
+    return res.type === 'cut' ? 1500 : 1150;
+  }, []);
+
+  useGameDriver(hostState, setHostState, {
+    enabled: Boolean(isHost && meta?.status === 'playing' && hostState),
+    paused: dealPaused,
+    getAutoDelay,
+    resolveDelay,
+  });
+
+  const presence = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const [id, m] of Object.entries(members)) {
+      map[id] = Boolean(m.online);
+    }
+    return map;
+  }, [members]);
+
+  const hostOffline = Boolean(
+    !isHost && meta && members[meta.hostUid] && members[meta.hostUid].online === false
+  );
+
+  const playMyCard = useCallback(
+    (cardId: string) => {
+      if (isHost) {
+        setHostState((prev) => {
+          if (!prev || prev.phase !== 'playing') return prev;
+          try {
+            return playCard(prev, uid, cardId);
+          } catch {
+            return prev;
+          }
+        });
+      } else {
+        pendingActionVersionRef.current = pubVersion;
+        setHandLocked(true);
+        sendAction(db, code, uid, cardId).catch(() => {
+          pendingActionVersionRef.current = null;
+          setHandLocked(false);
+        });
+      }
+    },
+    [isHost, db, code, uid, pubVersion]
+  );
+
+  const updateBots = useCallback(
+    (count: number) => {
+      if (!isHost) return;
+      setBotCount(db, code, count).catch(() => {});
+    },
+    [db, code, isHost]
+  );
+
+  const startOrRestartGame = useCallback(async () => {
+    if (!isHost || !meta) return;
+    const allEntries = Object.entries(members);
+    const onlineHumans = allEntries
+      .filter(([id, m]) => m.online || id === uid)
+      .sort(([idA, a], [idB, b]) => {
+        if (idA === meta.hostUid) return -1;
+        if (idB === meta.hostUid) return 1;
+        return a.joinedAt - b.joinedAt;
+      });
+
+    const humanSeats: SeatInfo[] = onlineHumans.slice(0, 8).map(([id, m]) => ({
+      id,
+      name: m.name,
+      isHuman: true,
+      avatarColor: m.avatarColor,
+    }));
+
+    const maxBots = Math.max(0, 8 - humanSeats.length);
+    const botTotal = Math.min(maxBots, meta.botCount);
+    const botSeats: SeatInfo[] = [];
+    for (let i = 0; i < botTotal; i++) {
+      const profile = BOT_PROFILES[i % BOT_PROFILES.length];
+      botSeats.push({
+        id: `bot-${i + 1}`,
+        name: profile.name,
+        isHuman: false,
+        avatarColor: profile.avatarColor,
+      });
+    }
+
+    const seats = [...humanSeats, ...botSeats];
+    if (seats.length < 3 || seats.length > 8) return;
+
+    const nextVer = versionRef.current + 1;
+    versionRef.current = nextVer;
+    const initial = await startGame(db, code, seats, nextVer);
+    lastPublishedSigRef.current = `${initial.gameId}:${initial.roundNumber}:${initial.tableCards.length}:${initial.phase}:${initial.currentTurnIndex}`;
+    setHostState(initial);
+  }, [db, code, uid, isHost, meta, members]);
+
+  const exitRoom = useCallback(async () => {
+    const hostInLobby = Boolean(isHost && meta?.status === 'lobby');
+    await leaveRoom(db, code, uid, hostInLobby);
+  }, [db, code, uid, isHost, meta?.status]);
+
+  return {
+    meta,
+    members,
+    isHost,
+    view,
+    presence,
+    handLocked,
+    hostOffline,
+    closedByHost,
+    playMyCard,
+    updateBots,
+    startOrRestartGame,
+    exitRoom,
+  };
+}

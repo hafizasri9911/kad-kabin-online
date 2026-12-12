@@ -1,0 +1,285 @@
+import { useState } from 'react';
+import {
+  Bot,
+  Check,
+  Copy,
+  Crown,
+  Headphones,
+  LogOut,
+  MessageCircle,
+  Minus,
+  Play,
+  Plus,
+  Share2,
+} from 'lucide-react';
+import { VoiceControls } from '../components/VoiceControls';
+import type { RoomMember, RoomMeta } from './roomApi';
+import type { VoiceChatState } from './voiceChat';
+
+interface RoomLobbyProps {
+  code: string;
+  uid: string;
+  meta: RoomMeta;
+  members: Record<string, RoomMember>;
+  isHost: boolean;
+  voice: VoiceChatState;
+  onChangeBots: (count: number) => void;
+  onStartGame: () => void;
+  onLeave: () => void;
+}
+
+export function RoomLobby({
+  code,
+  uid,
+  meta,
+  members,
+  isHost,
+  voice,
+  onChangeBots,
+  onStartGame,
+  onLeave,
+}: RoomLobbyProps) {
+  const [copied, setCopied] = useState(false);
+
+  const shareUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/?room=${code}` : `/?room=${code}`;
+
+  const memberList = Object.entries(members).sort(([idA, a], [idB, b]) => {
+    if (idA === meta.hostUid) return -1;
+    if (idB === meta.hostUid) return 1;
+    return a.joinedAt - b.joinedAt;
+  });
+
+  const onlineHumansCount = memberList.filter(
+    ([id, m]) => m.online || id === uid
+  ).length;
+  const maxBots = Math.max(0, 8 - onlineHumansCount);
+  const clampedBots = Math.min(maxBots, meta.botCount);
+  const totalPlayers = onlineHumansCount + clampedBots;
+  const canStart = totalPlayers >= 3 && totalPlayers <= 8;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard failures
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Kabin — Jom Main Kad!',
+          text: `Jom main Kabin! Masuk bilik ${code}:`,
+          url: shareUrl,
+        });
+      } catch {
+        // user cancelled
+      }
+    } else {
+      handleCopy();
+    }
+  };
+
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(
+    `Jom main Kabin! Masuk bilik ${code}: ${shareUrl}`
+  )}`;
+
+  return (
+    <div className="felt-surface min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 py-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto">
+      {/* Top Bar */}
+      <div className="w-full max-w-md flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onLeave}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 border border-rose-400/30 text-rose-100 text-xs font-bold transition cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Keluar Bilik
+        </button>
+
+        <VoiceControls voice={voice} />
+      </div>
+
+      <div className="w-full max-w-md my-4 space-y-4">
+        {/* Room Code & Share Card */}
+        <div className="rounded-3xl bg-emerald-950/75 backdrop-blur-md border border-emerald-300/20 p-5 shadow-xl text-center space-y-3">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-200/75">
+            Kod Bilik
+          </p>
+          <div className="text-4xl font-black tracking-[0.25em] text-amber-300 pl-2">
+            {code}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="h-10 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-400/25 text-emerald-50 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Disalin!' : 'Salin Pautan'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNativeShare}
+              className="h-10 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-400/25 text-emerald-50 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Kongsi</span>
+            </button>
+
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-10 rounded-xl bg-[#25D366]/90 hover:bg-[#25D366] text-slate-950 text-xs font-black flex items-center justify-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Members List */}
+        <div className="rounded-3xl bg-emerald-950/75 backdrop-blur-md border border-emerald-300/20 p-4 shadow-xl space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-emerald-200/80">
+              Pemain Dalam Bilik ({memberList.length})
+            </h2>
+            <span className="text-[11px] font-bold text-amber-300">
+              Jumlah pemain: {totalPlayers}
+            </span>
+          </div>
+
+          <div className="space-y-2 max-h-56 overflow-y-auto">
+            {memberList.map(([id, m]) => {
+              const isMe = id === uid;
+              const isRoomHost = id === meta.hostUid;
+              const inVoice = voice.voiceIds.has(id);
+              const isSpeaking = voice.speakingIds.has(id);
+
+              return (
+                <div
+                  key={id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-emerald-900/45 border border-emerald-400/15"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      style={{ backgroundColor: m.avatarColor }}
+                      className={[
+                        'w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950 shrink-0',
+                        isSpeaking
+                          ? 'ring-2 ring-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] animate-pulse'
+                          : '',
+                      ].join(' ')}
+                    >
+                      {m.name.charAt(0).toUpperCase()}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-white truncate">
+                          {m.name} {isMe && '(Anda)'}
+                        </span>
+                        {isRoomHost && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black">
+                            <Crown className="w-2.5 h-2.5" />
+                            Hos
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {inVoice && (
+                      <Headphones
+                        className={[
+                          'w-4 h-4',
+                          isSpeaking ? 'text-emerald-300' : 'text-emerald-200/70',
+                        ].join(' ')}
+                      />
+                    )}
+                    <span
+                      className={[
+                        'w-2.5 h-2.5 rounded-full',
+                        m.online ? 'bg-emerald-400' : 'bg-slate-500',
+                      ].join(' ')}
+                      title={m.online ? 'Dalam talian' : 'Luar talian'}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Host Bot Stepper & Start */}
+          {isHost ? (
+            <div className="pt-2 border-t border-emerald-400/15 space-y-3">
+              <div className="flex items-center justify-between rounded-2xl bg-emerald-900/45 border border-emerald-400/15 px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-amber-300" />
+                  <div>
+                    <p className="text-xs font-bold text-white">Bot AI Tambahan</p>
+                    <p className="text-[10px] text-emerald-200/70">
+                      Jumlah pemain: {totalPlayers} (3–8 pemain)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clampedBots <= 0}
+                    onClick={() => onChangeBots(clampedBots - 1)}
+                    aria-label="Kurangkan bot"
+                    className="w-8 h-8 rounded-lg bg-emerald-800/80 border border-emerald-400/25 text-white flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-5 text-center font-black text-sm text-amber-300">
+                    {clampedBots}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={clampedBots >= maxBots}
+                    onClick={() => onChangeBots(clampedBots + 1)}
+                    aria-label="Tambah bot"
+                    className="w-8 h-8 rounded-lg bg-emerald-800/80 border border-emerald-400/25 text-white flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!canStart}
+                onClick={onStartGame}
+                className="w-full h-12 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm shadow-[0_8px_22px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
+              >
+                <Play className="w-4 h-4 fill-slate-950" />
+                <span>Mula Permainan ({totalPlayers} Pemain)</span>
+              </button>
+            </div>
+          ) : (
+            <div className="pt-2 border-t border-emerald-400/15 text-center py-2">
+              <p className="text-xs font-semibold text-amber-200 animate-pulse">
+                Menunggu host memulakan permainan...
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="text-[11px] text-emerald-200/50 text-center">
+        Tekan &ldquo;Suara&rdquo; di atas untuk berbual dengan kawan-kawan.
+      </div>
+    </div>
+  );
+}

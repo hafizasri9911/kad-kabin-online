@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+    background-color: #022c22;
+    color: #f8fafc;
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
+
+.felt-surface {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(16, 185, 129, 0.22) 0%, rgba(6, 78, 59, 0.65) 52%, rgba(2, 44, 34, 0.98) 100%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.015) 0px,
+      rgba(255, 255, 255, 0.015) 2px,
+      transparent 2px,
+      transparent 6px
+    );
+}
+
+.felt-arena-ring {
+  background: radial-gradient(circle at center, rgba(16, 185, 129, 0.16) 0%, rgba(6, 78, 59, 0.35) 68%, rgba(2, 44, 34, 0.5) 100%);
+  box-shadow:
+    inset 0 0 40px rgba(0, 0, 0, 0.38),
+    0 12px 30px rgba(0, 0, 0, 0.28);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

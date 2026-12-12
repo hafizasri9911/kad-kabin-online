@@ -1,0 +1,441 @@
+import { createDeck, dealCards, formatCard, shuffleDeck, sortHand, SUIT_LABEL_MS, SUIT_SYMBOL } from './deck';
+import type { Card, GameConfig, GameState, LogEntry, Player, SeatInfo, Suit, TablePlay } from './types';
+
+export const BOT_PROFILES: ReadonlyArray<{ name: string; avatarColor: string }> = [
+  { name: 'Amir', avatarColor: '#f59e0b' },
+  { name: 'Siti', avatarColor: '#ec4899' },
+  { name: 'Faizal', avatarColor: '#38bdf8' },
+  { name: 'Nurul', avatarColor: '#a855f7' },
+  { name: 'Haziq', avatarColor: '#fb7185' },
+  { name: 'Aina', avatarColor: '#2dd4bf' },
+  { name: 'Zul', avatarColor: '#f97316' },
+];
+
+export const ACE_OF_SPADES_ID = 'spades-14';
+
+let logSeq = 0;
+function makeLog(round: number, type: LogEntry['type'], message: string): LogEntry {
+  logSeq += 1;
+  return {
+    id: `log-${round}-${logSeq}`,
+    round,
+    type,
+    message,
+  };
+}
+
+export function getNextActivePlayerIndex(players: readonly Player[], fromIndex: number): number {
+  const total = players.length;
+  for (let offset = 1; offset <= total; offset++) {
+    const idx = (fromIndex + offset) % total;
+    if (players[idx].status === 'active') {
+      return idx;
+    }
+  }
+  return -1;
+}
+
+export function getTurnOrderIds(players: readonly Player[], leaderIndex: number): string[] {
+  const ids: string[] = [];
+  const total = players.length;
+  for (let offset = 0; offset < total; offset++) {
+    const idx = (leaderIndex + offset) % total;
+    if (players[idx].status === 'active') {
+      ids.push(players[idx].id);
+    }
+  }
+  return ids;
+}
+
+export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): GameState {
+  if (seats.length < 3 || seats.length > 8) {
+    throw new Error(`Bilangan pemain mesti antara 3 hingga 8 (diterima ${seats.length}).`);
+  }
+
+  const deck = customDeck ? [...customDeck] : shuffleDeck(createDeck());
+  if (deck.length !== 52) {
+    throw new Error(`Dek mesti mengandungi tepat 52 kad (diterima ${deck.length}).`);
+  }
+
+  const dealtHands = dealCards(deck, seats.length);
+  const players: Player[] = seats.map((seat, i) => ({
+    id: seat.id,
+    name: seat.name.trim() || (seat.isHuman ? 'Anda' : `Bot ${i}`),
+    isHuman: seat.isHuman,
+    avatarColor: seat.avatarColor,
+    hand: dealtHands[i],
+    status: 'active',
+    safeOrder: null,
+  }));
+
+  const openerIndex = players.findIndex((p) => p.hand.some((c) => c.id === ACE_OF_SPADES_ID));
+  if (openerIndex === -1) {
+    throw new Error('A♠ tidak dijumpai dalam mana-mana tangan pemain.');
+  }
+
+  const expectedTurnPlayerIds = getTurnOrderIds(players, openerIndex);
+  const gameId = Math.random().toString(36).slice(2, 10);
+
+  return {
+    gameId,
+    players,
+    roundNumber: 1,
+    phase: 'playing',
+    roundLeaderIndex: openerIndex,
+    currentTurnIndex: openerIndex,
+    leadSuit: null,
+    tableCards: [],
+    expectedTurnPlayerIds,
+    discardPile: [],
+    resolution: null,
+    safeCounter: 0,
+    totalCuts: 0,
+    logs: [
+      makeLog(
+        1,
+        'info',
+        `Permainan bermula (${players.length} pemain). ${players[openerIndex].name} memegang A♠ dan memulakan Pusingan 1.`
+      ),
+    ],
+  };
+}
+
+export function createInitialGameState(config: GameConfig): GameState {
+  const totalPlayers = Math.max(3, Math.min(8, Math.floor(config.totalPlayers)));
+  const trimmedName = config.playerName.trim() || 'Anda';
+  const seats: SeatInfo[] = [
+    {
+      id: 'player-human',
+      name: trimmedName,
+      isHuman: true,
+      avatarColor: '#10b981',
+    },
+  ];
+
+  for (let i = 1; i < totalPlayers; i++) {
+    const profile = BOT_PROFILES[i - 1];
+    seats.push({
+      id: `player-bot-${i}`,
+      name: profile.name,
+      isHuman: false,
+      avatarColor: profile.avatarColor,
+    });
+  }
+
+  return createGameFromSeats(seats, config.deck);
+}
+
+export function getValidCards(state: GameState, playerId: string): Card[] {
+  if (state.phase !== 'playing') return [];
+  const currentPlayer = state.players[state.currentTurnIndex];
+  if (!currentPlayer || currentPlayer.id !== playerId || currentPlayer.status !== 'active') {
+    return [];
+  }
+
+  // Round 1, very first play MUST be Ace of Spades
+  if (state.roundNumber === 1 && state.tableCards.length === 0) {
+    return currentPlayer.hand.filter((card) => card.id === ACE_OF_SPADES_ID);
+  }
+
+  // Round leader of Round 2+ can play any card
+  if (state.leadSuit === null) {
+    return [...currentPlayer.hand];
+  }
+
+  // Follower must follow Lead Suit if holding at least one matching card
+  const matching = currentPlayer.hand.filter((card) => card.suit === state.leadSuit);
+  if (matching.length > 0) {
+    return matching;
+  }
+
+  // No matching suit -> any card is playable (in Round 1 safe burn, in Round 2+ Potong!)
+  return [...currentPlayer.hand];
+}
+
+export function isCardCutting(state: GameState, playerId: string, card: Card): boolean {
+  if (state.roundNumber === 1) return false;
+  if (state.leadSuit === null) return false;
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) return false;
+  const hasLeadSuit = player.hand.some((c) => c.suit === state.leadSuit);
+  if (hasLeadSuit) return false;
+  return card.suit !== state.leadSuit;
+}
+
+export function getHighestLeadPlay(
+  tableCards: readonly TablePlay[],
+  leadSuit: Suit | null
+): TablePlay | null {
+  if (!leadSuit) return null;
+  let best: TablePlay | null = null;
+  for (const play of tableCards) {
+    if (play.card.suit === leadSuit) {
+      if (!best || play.card.rank > best.card.rank) {
+        best = play;
+      }
+    }
+  }
+  return best;
+}
+
+export function playCard(state: GameState, playerId: string, cardId: string): GameState {
+  if (state.phase !== 'playing') {
+    throw new Error('Tidak boleh meletakkan kad ketika fasa bukan bermain.');
+  }
+
+  const currentPlayer = state.players[state.currentTurnIndex];
+  if (!currentPlayer || currentPlayer.id !== playerId) {
+    throw new Error(`Bukan giliran pemain ${playerId}.`);
+  }
+
+  const validCards = getValidCards(state, playerId);
+  const chosenCard = validCards.find((c) => c.id === cardId);
+  if (!chosenCard) {
+    throw new Error(`Kad ${cardId} tidak sah untuk dimainkan sekarang.`);
+  }
+
+  const isFirstOfRound = state.tableCards.length === 0;
+  const leadSuit: Suit = isFirstOfRound ? chosenCard.suit : (state.leadSuit as Suit);
+  const followedSuit = chosenCard.suit === leadSuit;
+
+  const isCut = state.roundNumber >= 2 && !isFirstOfRound && !followedSuit;
+  const isOffSuitRound1 = state.roundNumber === 1 && !isFirstOfRound && !followedSuit;
+
+  const newPlay: TablePlay = {
+    playerId,
+    card: chosenCard,
+    isCut,
+    isOffSuitRound1,
+  };
+
+  const updatedPlayers = state.players.map((p, idx) =>
+    idx === state.currentTurnIndex
+      ? { ...p, hand: p.hand.filter((c) => c.id !== cardId) }
+      : p
+  );
+
+  const updatedTable = [...state.tableCards, newPlay];
+  const logs = [...state.logs];
+
+  if (isCut) {
+    const highestLeadPlay = getHighestLeadPlay(updatedTable, leadSuit);
+    if (!highestLeadPlay) {
+      throw new Error('Tiada kad Bunga Semasa ditemui semasa Potong.');
+    }
+    const pickupPlayer = updatedPlayers.find((p) => p.id === highestLeadPlay.playerId)!;
+    const pickupCount = updatedTable.length;
+
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'potong',
+        `${currentPlayer.name} POTONG dengan ${formatCard(chosenCard)}! ${pickupPlayer.name} kutip ${pickupCount} kad.`
+      )
+    );
+
+    return {
+      ...state,
+      players: updatedPlayers,
+      leadSuit,
+      tableCards: updatedTable,
+      phase: 'round_resolving',
+      totalCuts: state.totalCuts + 1,
+      resolution: {
+        type: 'cut',
+        cutterId: currentPlayer.id,
+        pickupPlayerId: pickupPlayer.id,
+        pickupCount,
+      },
+      logs: logs.slice(0, 80).length ? logs.slice(-80) : logs,
+    };
+  }
+
+  if (isFirstOfRound) {
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'play',
+        `${currentPlayer.name} memulakan dengan ${formatCard(chosenCard)} (Bunga: ${SUIT_LABEL_MS[leadSuit]} ${SUIT_SYMBOL[leadSuit]}).`
+      )
+    );
+  } else if (isOffSuitRound1) {
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'play',
+        `${currentPlayer.name} buang ${formatCard(chosenCard)} (tiada Spade — Pusingan 1 selamat).`
+      )
+    );
+  } else {
+    logs.push(
+      makeLog(state.roundNumber, 'play', `${currentPlayer.name} letak ${formatCard(chosenCard)}.`)
+    );
+  }
+
+  // Check if all expected active players in this round have played
+  if (updatedTable.length >= state.expectedTurnPlayerIds.length) {
+    const highestLeadPlay = getHighestLeadPlay(updatedTable, leadSuit);
+    if (!highestLeadPlay) {
+      throw new Error('Tiada kad Bunga Semasa ditemui pada akhir pusingan.');
+    }
+    const winner = updatedPlayers.find((p) => p.id === highestLeadPlay.playerId)!;
+    const isRound1 = state.roundNumber === 1;
+
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'burn',
+        isRound1
+          ? `Pusingan 1 selesai — ${updatedTable.length} kad dibuang. ${winner.name} mula Pusingan 2.`
+          : `Pusingan bersih! ${updatedTable.length} kad dibuang. ${winner.name} paling tinggi (${formatCard(highestLeadPlay.card)}).`
+      )
+    );
+
+    return {
+      ...state,
+      players: updatedPlayers,
+      leadSuit,
+      tableCards: updatedTable,
+      phase: 'round_resolving',
+      resolution: {
+        type: isRound1 ? 'round1_burn' : 'clean',
+        winnerId: winner.id,
+        discardedCount: updatedTable.length,
+      },
+      logs: logs.slice(-80),
+    };
+  }
+
+  // Advance clockwise to the next expected active player
+  const nextPlayerId = state.expectedTurnPlayerIds[updatedTable.length];
+  const nextTurnIndex = updatedPlayers.findIndex((p) => p.id === nextPlayerId);
+
+  return {
+    ...state,
+    players: updatedPlayers,
+    leadSuit,
+    tableCards: updatedTable,
+    currentTurnIndex: nextTurnIndex,
+    logs: logs.slice(-80),
+  };
+}
+
+export function resolveRound(state: GameState): GameState {
+  if (state.phase !== 'round_resolving' || !state.resolution) {
+    return state;
+  }
+
+  let players = state.players.map((p) => ({ ...p, hand: [...p.hand] }));
+  let discardPile = [...state.discardPile];
+  let safeCounter = state.safeCounter;
+  const logs = [...state.logs];
+
+  let nextLeaderId: string;
+
+  if (state.resolution.type === 'cut') {
+    const pickupId = state.resolution.pickupPlayerId;
+    const pickedCards = state.tableCards.map((tp) => tp.card);
+    // Crucial Edge Case 1: Pickup occurs BEFORE checking who has 0 cards,
+    // so a highest-lead-suit player who played their last card MUST pick up and is NOT safe.
+    players = players.map((p) =>
+      p.id === pickupId ? { ...p, hand: sortHand([...p.hand, ...pickedCards]) } : p
+    );
+    nextLeaderId = pickupId;
+  } else {
+    discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
+    nextLeaderId = state.resolution.winnerId;
+  }
+
+  // Mark players who finished the round with 0 cards as Safe ("Selamat"),
+  // processed in table-play order while ensuring at least 1 active player remains for Kabin.
+  let activeCount = players.filter((p) => p.status === 'active').length;
+  for (const play of state.tableCards) {
+    if (activeCount <= 1) break;
+    const idx = players.findIndex((p) => p.id === play.playerId);
+    if (idx !== -1 && players[idx].status === 'active' && players[idx].hand.length === 0) {
+      safeCounter += 1;
+      activeCount -= 1;
+      players[idx] = {
+        ...players[idx],
+        status: 'safe',
+        safeOrder: safeCounter,
+      };
+      logs.push(
+        makeLog(
+          state.roundNumber,
+          'safe',
+          `${players[idx].name} SELAMAT! (Tempat ke-${safeCounter})`
+        )
+      );
+    }
+  }
+
+  const remainingActive = players.filter((p) => p.status === 'active');
+
+  // Check Game Over: only 1 active player remains -> KABIN!
+  if (remainingActive.length <= 1) {
+    if (remainingActive.length === 1) {
+      const loserId = remainingActive[0].id;
+      players = players.map((p) => (p.id === loserId ? { ...p, status: 'kabin' } : p));
+      logs.push(
+        makeLog(
+          state.roundNumber,
+          'kabin',
+          `KABIN! ${remainingActive[0].name} pemain terakhir memegang kad!`
+        )
+      );
+    }
+
+    return {
+      ...state,
+      players,
+      phase: 'game_over',
+      leadSuit: null,
+      tableCards: [],
+      expectedTurnPlayerIds: [],
+      discardPile,
+      resolution: null,
+      safeCounter,
+      logs: logs.slice(-80),
+    };
+  }
+
+  // Edge Case 2: If the round winner became Safe, pass lead clockwise to next active player
+  let nextLeaderIndex = players.findIndex((p) => p.id === nextLeaderId);
+  if (nextLeaderIndex === -1 || players[nextLeaderIndex].status !== 'active') {
+    const fallbackIdx = nextLeaderIndex === -1 ? state.roundLeaderIndex : nextLeaderIndex;
+    nextLeaderIndex = getNextActivePlayerIndex(players, fallbackIdx);
+  }
+
+  const nextRound = state.roundNumber + 1;
+  const expectedTurnPlayerIds = getTurnOrderIds(players, nextLeaderIndex);
+
+  return {
+    ...state,
+    players,
+    roundNumber: nextRound,
+    phase: 'playing',
+    roundLeaderIndex: nextLeaderIndex,
+    currentTurnIndex: nextLeaderIndex,
+    leadSuit: null,
+    tableCards: [],
+    expectedTurnPlayerIds,
+    discardPile,
+    resolution: null,
+    safeCounter,
+    logs: logs.slice(-80),
+  };
+}
+
+export function getRankedResults(players: readonly Player[]): Player[] {
+  return [...players].sort((a, b) => {
+    if (a.status === 'safe' && b.status === 'safe') {
+      return (a.safeOrder ?? 99) - (b.safeOrder ?? 99);
+    }
+    if (a.status === 'safe') return -1;
+    if (b.status === 'safe') return 1;
+    if (a.status === 'kabin' && b.status !== 'kabin') return 1;
+    if (b.status === 'kabin' && a.status !== 'kabin') return -1;
+    return a.hand.length - b.hand.length;
+  });
+}

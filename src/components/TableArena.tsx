@@ -72,7 +72,7 @@ export function TableArena({
             </span>
           ) : (
             <span className="text-xs font-bold text-amber-300">
-              {roundNumber === 1 ? 'Spade (A♠ Mula)' : 'Bebas'}
+              {roundNumber === 1 ? 'Spade (Sakk♠ Mula)' : 'Bebas'}
             </span>
           )}
         </div>
@@ -124,7 +124,7 @@ export function TableArena({
               Pusingan Pembukaan
             </p>
             <p className="text-xs text-emerald-100/75">
-              Pemegang <span className="font-black text-white">A♠</span> memulakan pusingan. Semua kad dibuang pada akhir pusingan.
+              Pemegang <span className="font-black text-white">Sakk Spade (A♠)</span> memulakan pusingan. Semua kad dibuang pada akhir pusingan.
             </p>
           </div>
         )}

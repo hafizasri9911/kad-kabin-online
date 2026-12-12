@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Crown, Gem, Sword } from 'lucide-react';
 import {
   createDeck,
+  formatCardFull,
   getCardImageUrl,
   isRedSuit,
   RANK_LABEL,
-  SUIT_LABEL_MS,
   SUIT_SYMBOL,
 } from '../engine/deck';
 import type { Card, Rank } from '../engine/types';
@@ -229,7 +229,7 @@ export function PlayingCard({
   const red = isRedSuit(card.suit);
   const rankStr = RANK_LABEL[card.rank];
   const suitStr = SUIT_SYMBOL[card.suit];
-  const suitLabel = SUIT_LABEL_MS[card.suit];
+  const cardFullName = formatCardFull(card);
   const typo = INDEX_TEXT[size];
 
   const isRealCard = !card.id.startsWith('hidden-');
@@ -273,7 +273,7 @@ export function PlayingCard({
       type="button"
       disabled={disabled || !onClick}
       onClick={onClick}
-      aria-label={`${rankStr} ${suitLabel}`}
+      aria-label={cardFullName}
       style={{
         background: 'linear-gradient(160deg, #ffffff 0%, #f7f3ea 100%)',
       }}
@@ -290,7 +290,7 @@ export function PlayingCard({
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] bg-white">
           <img
             src={imageUrl}
-            alt={`${rankStr} ${suitLabel}`}
+            alt={cardFullName}
             draggable={false}
             onLoad={() => {
               loadedCardUrls.add(imageUrl);

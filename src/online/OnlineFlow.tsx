@@ -236,6 +236,7 @@ function ActiveRoomView({
         onRequestTransfer={room.requestTransfer}
         onRespondTransfer={room.respondTransfer}
         onCancelTransfer={room.cancelTransfer}
+        onSurrender={room.surrender}
         onPlayAgain={() => {
           room.startOrRestartGame().catch(() => {});
         }}
@@ -253,6 +254,8 @@ function ActiveRoomView({
       isHost={room.isHost}
       voice={voice}
       onChangeBots={room.updateBots}
+      onChangeTurnDirection={room.updateTurnDirection}
+      onChangeBotDifficulty={room.updateBotDifficulty}
       onStartGame={() => {
         room.startOrRestartGame().catch(() => {});
       }}

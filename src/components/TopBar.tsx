@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { BookOpen, Home, ScrollText, Settings, Volume2, VolumeX } from 'lucide-react';
+import type { TurnDirection } from '../engine/types';
 import { useSettings } from '../game/settings';
 
 interface TopBarProps {
   roundNumber: number;
+  turnDirection?: TurnDirection;
   discardedCount: number;
   isGameOver: boolean;
   topBarExtra?: ReactNode;
@@ -15,6 +17,7 @@ interface TopBarProps {
 
 export function TopBar({
   roundNumber,
+  turnDirection = 'kiri',
   discardedCount,
   isGameOver,
   topBarExtra,
@@ -73,6 +76,12 @@ export function TopBar({
             <span className="hidden min-[420px]:inline text-emerald-400/40">•</span>
             <span className="text-[11px] font-bold text-emerald-100 whitespace-nowrap">
               Pusingan {roundNumber}
+            </span>
+            <span
+              title={turnDirection === 'kanan' ? 'Mula Kanan (Lawan Jam)' : 'Mula Kiri (Ikut Jam)'}
+              className="text-[11px] font-black text-amber-300 leading-none"
+            >
+              {turnDirection === 'kanan' ? '↺' : '↻'}
             </span>
           </div>
 

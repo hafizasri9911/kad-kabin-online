@@ -13,24 +13,30 @@ import {
   playCard,
   requestCardTransfer,
   respondCardTransfer,
+  surrenderGame,
 } from '../engine/rules';
 import type {
+  BotDifficulty,
   Card,
   GameState,
   Player,
   RoundResolution,
   SeatInfo,
   TransferMode,
+  TurnDirection,
 } from '../engine/types';
 import { useGameDriver } from '../game/useGameDriver';
 import {
   leaveRoom,
   publishGame,
   sendAction,
+  sendSurrender,
   sendTransferCancel,
   sendTransferRequest,
   sendTransferResponse,
   setBotCount,
+  setRoomBotDifficulty,
+  setRoomTurnDirection,
   setupPresence,
   startGame,
   type RoomMember,
@@ -74,6 +80,11 @@ type ActionPayload =
       type: 'transfer_cancel';
       transferId: string;
       ts: number;
+    }
+  | {
+      uid: string;
+      type: 'surrender';
+      ts: number;
     };
 
 function getPublishSignature(s: GameState): string {
@@ -95,7 +106,10 @@ export interface OnlineRoomHook {
   requestTransfer: (targetId: string, mode: TransferMode) => void;
   respondTransfer: (accept: boolean) => void;
   cancelTransfer: () => void;
+  surrender: () => void;
   updateBots: (count: number) => void;
+  updateTurnDirection: (dir: TurnDirection) => void;
+  updateBotDifficulty: (diff: BotDifficulty) => void;
   startOrRestartGame: () => Promise<void>;
   exitRoom: () => Promise<void>;
 }
@@ -280,6 +294,9 @@ export function useOnlineRoom(
             if (prev.pendingTransfer?.id !== action.transferId) return prev;
             return cancelCardTransfer(prev, action.uid);
           }
+          if (action.type === 'surrender') {
+            return surrenderGame(prev, action.uid);
+          }
           if ('cardId' in action && action.cardId) {
             return playCard(prev, action.uid, action.cardId);
           }
@@ -410,10 +427,41 @@ export function useOnlineRoom(
     }
   }, [isHost, db, code, uid, view?.pendingTransfer?.id]);
 
+  const surrender = useCallback(() => {
+    if (isHost) {
+      setHostState((prev) => {
+        if (!prev || prev.phase === 'game_over') return prev;
+        try {
+          return surrenderGame(prev, uid);
+        } catch {
+          return prev;
+        }
+      });
+    } else {
+      sendSurrender(db, code, uid).catch(() => {});
+    }
+  }, [isHost, db, code, uid]);
+
   const updateBots = useCallback(
     (count: number) => {
       if (!isHost) return;
       setBotCount(db, code, count).catch(() => {});
+    },
+    [db, code, isHost]
+  );
+
+  const updateTurnDirection = useCallback(
+    (dir: TurnDirection) => {
+      if (!isHost) return;
+      setRoomTurnDirection(db, code, dir).catch(() => {});
+    },
+    [db, code, isHost]
+  );
+
+  const updateBotDifficulty = useCallback(
+    (diff: BotDifficulty) => {
+      if (!isHost) return;
+      setRoomBotDifficulty(db, code, diff).catch(() => {});
     },
     [db, code, isHost]
   );
@@ -454,7 +502,10 @@ export function useOnlineRoom(
 
     const nextVer = versionRef.current + 1;
     versionRef.current = nextVer;
-    const initial = await startGame(db, code, seats, nextVer);
+    const initial = await startGame(db, code, seats, nextVer, undefined, {
+      turnDirection: meta.turnDirection ?? 'kiri',
+      botDifficulty: meta.botDifficulty ?? 'medium',
+    });
     lastPublishedSigRef.current = getPublishSignature(initial);
     setHostState(initial);
   }, [db, code, uid, isHost, meta, members]);
@@ -477,7 +528,10 @@ export function useOnlineRoom(
     requestTransfer,
     respondTransfer,
     cancelTransfer,
+    surrender,
     updateBots,
+    updateTurnDirection,
+    updateBotDifficulty,
     startOrRestartGame,
     exitRoom,
   };

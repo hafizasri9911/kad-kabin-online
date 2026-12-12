@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Flag } from 'lucide-react';
 import { getValidCards, isCardCutting } from '../engine/rules';
 import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
@@ -29,6 +30,7 @@ interface GameTableProps {
   onRequestTransfer?: (targetId: string, mode: TransferMode) => void;
   onRespondTransfer?: (accept: boolean) => void;
   onCancelTransfer?: () => void;
+  onSurrender?: () => void;
   onPlayAgain?: () => void;
   onToggleFastBot?: () => void;
   onExit: () => void;
@@ -49,6 +51,7 @@ export function GameTable({
   onRequestTransfer,
   onRespondTransfer,
   onCancelTransfer,
+  onSurrender,
   onPlayAgain,
   onToggleFastBot,
   onExit,
@@ -59,6 +62,7 @@ export function GameTable({
   const [showSettings, setShowSettings] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
+  const [confirmSurrender, setConfirmSurrender] = useState(false);
   const [dealingGameId, setDealingGameId] = useState<string | null>(() =>
     view.roundNumber === 1 && view.tableCards.length === 0 ? view.gameId : null
   );
@@ -120,6 +124,10 @@ export function GameTable({
       view.players.some((p) => p.id !== myId && p.status === 'active')
   );
 
+  const canSurrender = Boolean(
+    onSurrender && me && me.status === 'active' && view.phase === 'playing' && !handLocked
+  );
+
   const openTransferFor = (targetId: string | null) => {
     setTransferTargetId(targetId);
     setTransferOpen(true);
@@ -139,6 +147,7 @@ export function GameTable({
     <main className="felt-surface h-[100dvh] w-full overflow-hidden flex flex-col relative">
       <TopBar
         roundNumber={view.roundNumber}
+        turnDirection={view.turnDirection}
         discardedCount={view.discardPile.length}
         isGameOver={view.phase === 'game_over'}
         topBarExtra={topBarExtra}
@@ -184,7 +193,9 @@ export function GameTable({
           handLocked={handLocked}
           fastBotSpeed={fastBotSpeed}
           canOpenTransfer={canInitiateTransfer}
+          canSurrender={canSurrender}
           onOpenTransfer={() => openTransferFor(null)}
+          onOpenSurrender={() => setConfirmSurrender(true)}
           onSelectCard={handleSelectCard}
           onPlayCard={handlePlay}
           onToggleFastBot={onToggleFastBot}
@@ -207,6 +218,50 @@ export function GameTable({
 
       {dealingGameId === view.gameId && (
         <DealAnimation gameId={view.gameId} onDone={handleDealDone} />
+      )}
+
+      {confirmSurrender && onSurrender && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setConfirmSurrender(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menyerah Kalah"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-emerald-950 border-2 border-rose-400/60 shadow-2xl p-5 space-y-4 text-center"
+          >
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/40 mx-auto">
+              <Flag className="w-6 h-6 text-rose-400" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-black text-white">Menyerah Kalah (Surrender)?</h2>
+              <p className="text-xs text-emerald-100/85 leading-relaxed">
+                Anda akan terus dikira <span className="font-black text-rose-400">KALAH!</span> dan semua pemain lain dikira <span className="font-bold text-emerald-300">Selamat!</span>.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmSurrender(false)}
+                className="h-11 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-400/25 text-emerald-100 font-bold text-xs cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmSurrender(false);
+                  onSurrender();
+                }}
+                className="h-11 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow-lg cursor-pointer"
+              >
+                Ya, Surrender
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {view.phase === 'game_over' && (

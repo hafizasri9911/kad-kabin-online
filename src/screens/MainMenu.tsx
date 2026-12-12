@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion';
-import { BookOpen, Globe, Play, Settings, Spade, Users } from 'lucide-react';
+import { BookOpen, Globe, Play, RotateCcw, RotateCw, Settings, Spade, Users } from 'lucide-react';
+import { BOT_DIFFICULTY_OPTIONS, useSettings } from '../game/settings';
 import { isFirebaseConfigured } from '../online/config';
 
 interface MainMenuProps {
@@ -25,6 +26,9 @@ export function MainMenu({
   onOpenRules,
   onOpenSettings,
 }: MainMenuProps) {
+  const { botDifficulty, turnDirection, setTurnDirection } = useSettings();
+  const botLabel =
+    BOT_DIFFICULTY_OPTIONS.find((o) => o.id === botDifficulty)?.label ?? 'Medium';
   return (
     <div className="felt-surface min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 py-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto">
       <div className="w-full max-w-md flex items-center justify-end gap-2">
@@ -93,14 +97,23 @@ export function MainMenu({
 
           {/* Main Solo Section */}
           <div className="rounded-2xl bg-emerald-900/35 border border-emerald-400/15 p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-100">
                 <Users className="w-3.5 h-3.5 text-amber-300" />
                 Main Solo
               </span>
-              <span className="text-[11px] font-semibold text-amber-300">
-                1 Anda + {totalPlayers - 1} Bot AI
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-2 py-0.5 rounded-lg bg-emerald-950/75 hover:bg-emerald-900 border border-amber-400/35 text-[10px] font-bold text-amber-300 cursor-pointer"
+                >
+                  Bot: {botLabel}
+                </button>
+                <span className="text-[11px] font-semibold text-emerald-200/85">
+                  1 Anda + {totalPlayers - 1} Bot
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-6 gap-1.5">
@@ -122,6 +135,36 @@ export function MainMenu({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Arah Pusingan Selector */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTurnDirection('kanan')}
+                className={[
+                  'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                  turnDirection === 'kanan'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                    : 'bg-emerald-950/60 text-emerald-100 border-emerald-400/20 hover:bg-emerald-900/60',
+                ].join(' ')}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Mula Kanan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTurnDirection('kiri')}
+                className={[
+                  'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                  turnDirection === 'kiri'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                    : 'bg-emerald-950/60 text-emerald-100 border-emerald-400/20 hover:bg-emerald-900/60',
+                ].join(' ')}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>Mula Kiri</span>
+              </button>
             </div>
 
             <button
@@ -162,7 +205,7 @@ export function MainMenu({
 
       <div className="text-center text-[11px] text-emerald-200/50 space-y-0.5">
         <p>Versi &ldquo;Kabin!!&rdquo; • Boleh pasang ke skrin utama (PWA)</p>
-        <p>Pusingan 1 dimulakan oleh pemegang A♠ (tiada Kabin!!).</p>
+        <p>Pusingan 1 dimulakan oleh pemegang Sakk Spade (A♠) — tiada Kabin!!.</p>
       </div>
     </div>
   );

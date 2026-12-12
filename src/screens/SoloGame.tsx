@@ -6,8 +6,10 @@ import {
   playCard,
   requestCardTransfer,
   respondCardTransfer,
+  surrenderGame,
 } from '../engine/rules';
 import type { GameState, Player, RoundResolution, TransferMode } from '../engine/types';
+import { useSettings } from '../game/settings';
 import { useGameDriver } from '../game/useGameDriver';
 
 interface SoloGameProps {
@@ -19,8 +21,15 @@ interface SoloGameProps {
 const HUMAN_ID = 'player-human';
 
 export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
+  const { turnDirection, botDifficulty } = useSettings();
+
   const [state, setState] = useState<GameState | null>(() =>
-    createInitialGameState({ playerName, totalPlayers })
+    createInitialGameState({
+      playerName,
+      totalPlayers,
+      turnDirection,
+      botDifficulty,
+    })
   );
   const [fastBotSpeed, setFastBotSpeed] = useState(false);
   const [dealPaused, setDealPaused] = useState(true);
@@ -97,10 +106,28 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
     });
   }, []);
 
+  const handleSurrender = useCallback(() => {
+    setState((prev) => {
+      if (!prev || prev.phase === 'game_over') return prev;
+      try {
+        return surrenderGame(prev, HUMAN_ID);
+      } catch {
+        return prev;
+      }
+    });
+  }, []);
+
   const handlePlayAgain = useCallback(() => {
     setFastBotSpeed(false);
-    setState(createInitialGameState({ playerName, totalPlayers }));
-  }, [playerName, totalPlayers]);
+    setState(
+      createInitialGameState({
+        playerName,
+        totalPlayers,
+        turnDirection,
+        botDifficulty,
+      })
+    );
+  }, [playerName, totalPlayers, turnDirection, botDifficulty]);
 
   if (!state) return null;
 
@@ -114,6 +141,7 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
       onRequestTransfer={handleRequestTransfer}
       onRespondTransfer={handleRespondTransfer}
       onCancelTransfer={handleCancelTransfer}
+      onSurrender={handleSurrender}
       onPlayAgain={handlePlayAgain}
       onToggleFastBot={() => setFastBotSpeed((v) => !v)}
       onExit={onExit}

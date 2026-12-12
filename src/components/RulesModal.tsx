@@ -49,10 +49,10 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   1. Dek &amp; Susunan Nilai Kad
                 </h3>
                 <p>
-                  Menggunakan 52 kad standard (tanpa Joker) yang diagihkan habis kepada 3–8 pemain. Empat jenis bunga: <span className="font-bold text-white">Spade (♠)</span>, <span className="font-bold text-white">Heart (♥)</span>, <span className="font-bold text-white">Sakk (♣)</span>, dan <span className="font-bold text-white">Diamond (♦)</span>. Nilai kad dari tertinggi ke terendah:
+                  Menggunakan 52 kad standard (tanpa Joker) yang diagihkan habis kepada 3–8 pemain. Empat jenis bunga: <span className="font-bold text-white">Spade (♠)</span>, <span className="font-bold text-white">Lekok (♥)</span>, <span className="font-bold text-white">Kete (♣)</span>, dan <span className="font-bold text-white">Diamond (♦)</span>. Kad <span className="font-bold text-amber-300">Ace (A)</span> dipanggil <span className="font-bold text-white">Sakk</span> (contoh: Sakk Lekok, Sakk Spade, Sakk Kete, Sakk Diamond). Nilai kad dari tertinggi ke terendah:
                 </p>
                 <p className="mt-1 font-bold text-white text-xs bg-emerald-900/60 px-3 py-1.5 rounded-lg border border-emerald-400/15">
-                  A &gt; K &gt; Q &gt; J &gt; 10 &gt; 9 &gt; 8 &gt; 7 &gt; 6 &gt; 5 &gt; 4 &gt; 3 &gt; 2
+                  Sakk (A) &gt; K &gt; Q &gt; J &gt; 10 &gt; 9 &gt; 8 &gt; 7 &gt; 6 &gt; 5 &gt; 4 &gt; 3 &gt; 2
                 </p>
               </div>
 
@@ -61,7 +61,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   2. Pusingan 1 (Pusingan Selamat)
                 </h3>
                 <p>
-                  Pemegang <span className="font-bold text-white">Ace Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah jam dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Kabin!!/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang A♠ mengetuai Pusingan 2.
+                  Pemegang <span className="font-bold text-white">Sakk Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah yang dipilih (<span className="font-bold text-white">Mula Kanan ↺</span> atau <span className="font-bold text-white">Mula Kiri ↻</span>) dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Kabin!!/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang Sakk Spade mengetuai Pusingan 2.
                 </p>
               </div>
 
@@ -94,7 +94,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
 
               <div>
                 <h3 className="font-extrabold text-emerald-300 text-xs uppercase tracking-wider mb-1">
-                  6. Selamat &amp; KALAH!
+                  6. Selamat, Surrender &amp; KALAH!
                 </h3>
                 <ul className="list-disc pl-4 space-y-1">
                   <li>
@@ -102,6 +102,9 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   </li>
                   <li>
                     <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda membuat <span className="font-bold text-rose-300">Kabin!!</span> pada pusingan itu, anda belum selamat dan perlu mengutip kad di meja.
+                  </li>
+                  <li>
+                    <span className="font-bold text-white">Surrender (Menyerah Kalah):</span> Tekan ikon bendera untuk menyerah kalah — permainan tamat serta-merta dengan anda dikira <span className="font-black text-rose-400">KALAH!</span> dan semua pemain lain dikira <span className="font-bold text-emerald-300">Selamat!</span>.
                   </li>
                   <li>
                     Pemain terakhir yang masih memegang kad diisytiharkan kalah — <span className="font-black text-rose-400">KALAH!</span>

@@ -72,6 +72,10 @@ export interface LogEntry {
   type: 'play' | 'potong' | 'burn' | 'safe' | 'kabin' | 'transfer' | 'info';
 }
 
+export type TurnDirection = 'kanan' | 'kiri';
+
+export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'very_hard' | 'hardcore';
+
 export type GamePhase = 'playing' | 'round_resolving' | 'game_over';
 
 export interface GameState {
@@ -79,12 +83,15 @@ export interface GameState {
   players: Player[];
   roundNumber: number;
   phase: GamePhase;
+  turnDirection: TurnDirection;
+  botDifficulty: BotDifficulty;
   roundLeaderIndex: number;
   currentTurnIndex: number;
   leadSuit: Suit | null;
   tableCards: TablePlay[];
   expectedTurnPlayerIds: string[];
   discardPile: Card[];
+  knownVoidSuits: Record<string, Suit[]>;
   resolution: RoundResolution | null;
   pendingTransfer: PendingTransfer | null;
   safeCounter: number;
@@ -95,5 +102,7 @@ export interface GameState {
 export interface GameConfig {
   playerName: string;
   totalPlayers: number;
+  turnDirection?: TurnDirection;
+  botDifficulty?: BotDifficulty;
   deck?: Card[];
 }

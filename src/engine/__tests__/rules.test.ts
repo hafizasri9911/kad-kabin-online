@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createDeck, getCardImageUrl, SUIT_LABEL_MS } from '../deck';
+import { createDeck, formatCard, formatCardFull, getCardImageUrl, SUIT_LABEL_MS } from '../deck';
 import {
   ACE_OF_SPADES_ID,
   createInitialGameState,
   getValidCards,
   playCard,
   resolveRound,
+  surrenderGame,
 } from '../rules';
 import type { Card, GameState, Rank, Suit } from '../types';
 
@@ -36,13 +37,21 @@ describe('Deck & Dealing', () => {
     }
   });
 
-  it('uses Malaysian suit labels Spade, Heart, Sakk, Diamond and generates 52 unique Deck of Cards API URLs', () => {
+  it('uses Malaysian suit labels Spade, Lekok, Kete, Diamond, Sakk for Ace, and 52 unique Deck API URLs', () => {
     expect(SUIT_LABEL_MS).toEqual({
       spades: 'Spade',
-      hearts: 'Heart',
-      clubs: 'Sakk',
+      hearts: 'Lekok',
+      clubs: 'Kete',
       diamonds: 'Diamond',
     });
+
+    expect(formatCard({ suit: 'spades', rank: 14 })).toBe('Sakk♠');
+    expect(formatCard({ suit: 'hearts', rank: 14 })).toBe('Sakk♥');
+    expect(formatCard({ suit: 'clubs', rank: 14 })).toBe('Sakk♣');
+    expect(formatCard({ suit: 'diamonds', rank: 14 })).toBe('Sakk♦');
+    expect(formatCardFull({ suit: 'hearts', rank: 14 })).toBe('Sakk Lekok');
+    expect(formatCardFull({ suit: 'clubs', rank: 14 })).toBe('Sakk Kete');
+    expect(formatCardFull({ suit: 'diamonds', rank: 13 })).toBe('K Diamond');
 
     const deck = createDeck();
     const urls = deck.map(getCardImageUrl);
@@ -313,5 +322,50 @@ describe('Standard Rounds, Potong & Edge Cases', () => {
     const kabinPlayers = state.players.filter((p) => p.status === 'kabin');
     expect(safePlayers).toHaveLength(2);
     expect(kabinPlayers).toHaveLength(1);
+  });
+
+  it('supports turnDirection "kanan" (counter-clockwise) vs "kiri" (clockwise)', () => {
+    const stateKanan = createInitialGameState({
+      playerName: 'Anda',
+      totalPlayers: 4,
+      turnDirection: 'kanan',
+    });
+    const openerIdx = stateKanan.roundLeaderIndex;
+    const expectedKanan = [0, 1, 2, 3].map(
+      (o) => stateKanan.players[((openerIdx - o) % 4 + 4) % 4].id
+    );
+    expect(stateKanan.expectedTurnPlayerIds).toEqual(expectedKanan);
+
+    const stateKiri = createInitialGameState({
+      playerName: 'Anda',
+      totalPlayers: 4,
+      turnDirection: 'kiri',
+    });
+    const openerKiri = stateKiri.roundLeaderIndex;
+    const expectedKiri = [0, 1, 2, 3].map(
+      (o) => stateKiri.players[(openerKiri + o) % 4].id
+    );
+    expect(stateKiri.expectedTurnPlayerIds).toEqual(expectedKiri);
+  });
+
+  it('surrenderGame ends game immediately with surrenderer as KALAH!, others Selamat, and 52 cards conserved', () => {
+    let state = createInitialGameState({ playerName: 'Anda', totalPlayers: 4 });
+    const opener = state.players[state.currentTurnIndex];
+    state = playCard(state, opener.id, ACE_OF_SPADES_ID);
+
+    const nextPlayer = state.players[state.currentTurnIndex];
+    state = surrenderGame(state, nextPlayer.id);
+
+    expect(state.phase).toBe('game_over');
+    expect(state.tableCards).toHaveLength(0);
+    expect(state.players.find((p) => p.id === nextPlayer.id)?.status).toBe('kabin');
+    for (const p of state.players) {
+      if (p.id !== nextPlayer.id) {
+        expect(p.status).toBe('safe');
+      }
+    }
+    const totalCards =
+      state.players.reduce((sum, p) => sum + p.hand.length, 0) + state.discardPile.length;
+    expect(totalCards).toBe(52);
   });
 });

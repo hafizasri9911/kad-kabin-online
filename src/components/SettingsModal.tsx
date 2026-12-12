@@ -1,6 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Volume2, VolumeX, X } from 'lucide-react';
-import { CARD_BACK_OPTIONS, useSettings } from '../game/settings';
+import { Bot, Check, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  BOT_DIFFICULTY_OPTIONS,
+  CARD_BACK_OPTIONS,
+  useSettings,
+} from '../game/settings';
 import { CardBack } from './CardBack';
 
 interface SettingsModalProps {
@@ -9,7 +13,14 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
-  const { cardBack, setCardBack, soundEnabled, toggleSound } = useSettings();
+  const {
+    cardBack,
+    setCardBack,
+    botDifficulty,
+    setBotDifficulty,
+    soundEnabled,
+    toggleSound,
+  } = useSettings();
 
   return (
     <AnimatePresence>
@@ -77,6 +88,51 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         <span className="text-[11px] font-bold text-emerald-50 text-center leading-tight">
                           {option.label}
                         </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Bot AI Difficulty */}
+              <div>
+                <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                  <Bot className="w-3.5 h-3.5" />
+                  Tahap Kepintaran Bot (AI)
+                </h3>
+                <div className="space-y-1.5">
+                  {BOT_DIFFICULTY_OPTIONS.map((opt) => {
+                    const active = botDifficulty === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBotDifficulty(opt.id)}
+                        className={[
+                          'w-full text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer',
+                          active
+                            ? 'bg-emerald-900/85 border-amber-400 ring-1 ring-amber-400/70'
+                            : 'bg-emerald-900/35 border-emerald-400/15 hover:bg-emerald-900/60',
+                        ].join(' ')}
+                      >
+                        <div className="min-w-0">
+                          <p
+                            className={[
+                              'text-xs font-black',
+                              active ? 'text-amber-300' : 'text-white',
+                            ].join(' ')}
+                          >
+                            {opt.label}
+                          </p>
+                          <p className="text-[11px] text-emerald-200/75 leading-snug">
+                            {opt.desc}
+                          </p>
+                        </div>
+                        {active && (
+                          <span className="w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </span>
+                        )}
                       </button>
                     );
                   })}

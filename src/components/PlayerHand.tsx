@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { ArrowLeftRight, CheckCircle2, FastForward, Flame, Send } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, FastForward, Flag, Flame, Send } from 'lucide-react';
 import { formatCard, isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
 import { isCardCutting } from '../engine/rules';
 import type { Card, GameState } from '../engine/types';
@@ -13,7 +13,9 @@ interface PlayerHandProps {
   handLocked?: boolean;
   fastBotSpeed?: boolean;
   canOpenTransfer?: boolean;
+  canSurrender?: boolean;
   onOpenTransfer?: () => void;
+  onOpenSurrender?: () => void;
   onSelectCard: (cardId: string) => void;
   onPlayCard: (cardId: string) => void;
   onToggleFastBot?: () => void;
@@ -27,7 +29,9 @@ export function PlayerHand({
   handLocked = false,
   fastBotSpeed = false,
   canOpenTransfer = false,
+  canSurrender = false,
   onOpenTransfer,
+  onOpenSurrender,
   onSelectCard,
   onPlayCard,
   onToggleFastBot,
@@ -102,7 +106,7 @@ export function PlayerHand({
     hintText = `Anda perlu kutip ${state.resolution.pickupCount} kad!`;
   } else if (isMyTurn) {
     if (state.roundNumber === 1 && state.tableCards.length === 0) {
-      hintText = 'Mesti mulakan dengan Ace Spade (A♠)';
+      hintText = 'Mesti mulakan dengan Sakk Spade (A♠)';
     } else if (state.leadSuit === null) {
       hintText = 'Pilih sebarang kad untuk mula pusingan';
     } else if (me.hand.some((c) => c.suit === state.leadSuit)) {
@@ -209,16 +213,31 @@ export function PlayerHand({
                 )
               </span>
             </button>
-          ) : canOpenTransfer && onOpenTransfer ? (
-            <button
-              type="button"
-              onClick={onOpenTransfer}
-              className="h-8 px-2.5 rounded-xl bg-emerald-800/85 hover:bg-emerald-700/90 border border-emerald-300/30 text-emerald-50 font-bold text-[11px] inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Ambil/Offer</span>
-            </button>
-          ) : null}
+          ) : (
+            <div className="flex items-center gap-1 shrink-0">
+              {canOpenTransfer && onOpenTransfer && (
+                <button
+                  type="button"
+                  onClick={onOpenTransfer}
+                  className="h-8 px-2 rounded-xl bg-emerald-800/85 hover:bg-emerald-700/90 border border-emerald-300/30 text-emerald-50 font-bold text-[11px] inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Ambil/Offer</span>
+                </button>
+              )}
+              {canSurrender && onOpenSurrender && (
+                <button
+                  type="button"
+                  onClick={onOpenSurrender}
+                  aria-label="Menyerah Kalah"
+                  title="Menyerah Kalah (Surrender)"
+                  className="w-8 h-8 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-400/35 text-rose-200 flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Adaptive Card Hand */}

@@ -20,8 +20,8 @@ export const SUIT_SYMBOL: Record<Suit, string> = {
 
 export const SUIT_LABEL_MS: Record<Suit, string> = {
   spades: 'Spade',
-  hearts: 'Heart',
-  clubs: 'Sakk',
+  hearts: 'Lekok',
+  clubs: 'Kete',
   diamonds: 'Diamond',
 };
 
@@ -77,7 +77,13 @@ export function isRedSuit(suit: Suit): boolean {
 }
 
 export function formatCard(card: Pick<Card, 'suit' | 'rank'>): string {
-  return `${RANK_LABEL[card.rank]}${SUIT_SYMBOL[card.suit]}`;
+  const rankText = card.rank === 14 ? 'Sakk' : RANK_LABEL[card.rank];
+  return `${rankText}${SUIT_SYMBOL[card.suit]}`;
+}
+
+export function formatCardFull(card: Pick<Card, 'suit' | 'rank'>): string {
+  const rankText = card.rank === 14 ? 'Sakk' : RANK_LABEL[card.rank];
+  return `${rankText} ${SUIT_LABEL_MS[card.suit]}`;
 }
 
 export function createDeck(): Card[] {

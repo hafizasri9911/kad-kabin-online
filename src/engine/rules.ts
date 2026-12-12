@@ -1,5 +1,18 @@
 import { createDeck, dealCards, formatCard, shuffleDeck, sortHand, SUIT_LABEL_MS, SUIT_SYMBOL } from './deck';
-import type { Card, GameConfig, GameState, LogEntry, PendingTransfer, Player, SeatInfo, Suit, TablePlay, TransferMode } from './types';
+import type {
+  BotDifficulty,
+  Card,
+  GameConfig,
+  GameState,
+  LogEntry,
+  PendingTransfer,
+  Player,
+  SeatInfo,
+  Suit,
+  TablePlay,
+  TransferMode,
+  TurnDirection,
+} from './types';
 
 export const BOT_PROFILES: ReadonlyArray<{ name: string; avatarColor: string }> = [
   { name: 'Amir', avatarColor: '#f59e0b' },
@@ -24,10 +37,43 @@ function makeLog(round: number, type: LogEntry['type'], message: string): LogEnt
   };
 }
 
-export function getNextActivePlayerIndex(players: readonly Player[], fromIndex: number): number {
+function addVoidSuit(
+  voids: Record<string, Suit[]>,
+  playerId: string,
+  suit: Suit
+): Record<string, Suit[]> {
+  const existing = voids[playerId] ?? [];
+  if (existing.includes(suit)) return voids;
+  return { ...voids, [playerId]: [...existing, suit] };
+}
+
+function removeSuitsFromVoid(
+  voids: Record<string, Suit[]>,
+  playerId: string,
+  cards: readonly Card[]
+): Record<string, Suit[]> {
+  const existing = voids[playerId];
+  if (!existing || existing.length === 0) return voids;
+  const gained = new Set(cards.map((c) => c.suit));
+  const remaining = existing.filter((s) => !gained.has(s));
+  if (remaining.length === existing.length) return voids;
+  if (remaining.length === 0) {
+    const copy = { ...voids };
+    delete copy[playerId];
+    return copy;
+  }
+  return { ...voids, [playerId]: remaining };
+}
+
+export function getNextActivePlayerIndex(
+  players: readonly Player[],
+  fromIndex: number,
+  direction: TurnDirection = 'kiri'
+): number {
   const total = players.length;
+  const step = direction === 'kanan' ? -1 : 1;
   for (let offset = 1; offset <= total; offset++) {
-    const idx = (fromIndex + offset) % total;
+    const idx = ((fromIndex + offset * step) % total + total) % total;
     if (players[idx].status === 'active') {
       return idx;
     }
@@ -35,11 +81,16 @@ export function getNextActivePlayerIndex(players: readonly Player[], fromIndex: 
   return -1;
 }
 
-export function getTurnOrderIds(players: readonly Player[], leaderIndex: number): string[] {
+export function getTurnOrderIds(
+  players: readonly Player[],
+  leaderIndex: number,
+  direction: TurnDirection = 'kiri'
+): string[] {
   const ids: string[] = [];
   const total = players.length;
+  const step = direction === 'kanan' ? -1 : 1;
   for (let offset = 0; offset < total; offset++) {
-    const idx = (leaderIndex + offset) % total;
+    const idx = ((leaderIndex + offset * step) % total + total) % total;
     if (players[idx].status === 'active') {
       ids.push(players[idx].id);
     }
@@ -47,7 +98,11 @@ export function getTurnOrderIds(players: readonly Player[], leaderIndex: number)
   return ids;
 }
 
-export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): GameState {
+export function createGameFromSeats(
+  seats: SeatInfo[],
+  customDeck?: Card[],
+  options?: { turnDirection?: TurnDirection; botDifficulty?: BotDifficulty }
+): GameState {
   if (seats.length < 3 || seats.length > 8) {
     throw new Error(`Bilangan pemain mesti antara 3 hingga 8 (diterima ${seats.length}).`);
   }
@@ -56,6 +111,9 @@ export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): Gam
   if (deck.length !== 52) {
     throw new Error(`Dek mesti mengandungi tepat 52 kad (diterima ${deck.length}).`);
   }
+
+  const turnDirection: TurnDirection = options?.turnDirection ?? 'kiri';
+  const botDifficulty: BotDifficulty = options?.botDifficulty ?? 'medium';
 
   const dealtHands = dealCards(deck, seats.length);
   const players: Player[] = seats.map((seat, i) => ({
@@ -70,10 +128,10 @@ export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): Gam
 
   const openerIndex = players.findIndex((p) => p.hand.some((c) => c.id === ACE_OF_SPADES_ID));
   if (openerIndex === -1) {
-    throw new Error('A♠ tidak dijumpai dalam mana-mana tangan pemain.');
+    throw new Error('Sakk Spade (A♠) tidak dijumpai dalam mana-mana tangan pemain.');
   }
 
-  const expectedTurnPlayerIds = getTurnOrderIds(players, openerIndex);
+  const expectedTurnPlayerIds = getTurnOrderIds(players, openerIndex, turnDirection);
   const gameId = Math.random().toString(36).slice(2, 10);
 
   return {
@@ -81,12 +139,15 @@ export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): Gam
     players,
     roundNumber: 1,
     phase: 'playing',
+    turnDirection,
+    botDifficulty,
     roundLeaderIndex: openerIndex,
     currentTurnIndex: openerIndex,
     leadSuit: null,
     tableCards: [],
     expectedTurnPlayerIds,
     discardPile: [],
+    knownVoidSuits: {},
     resolution: null,
     pendingTransfer: null,
     safeCounter: 0,
@@ -95,7 +156,7 @@ export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): Gam
       makeLog(
         1,
         'info',
-        `Permainan bermula (${players.length} pemain). ${players[openerIndex].name} memegang A♠ dan memulakan Pusingan 1.`
+        `Permainan bermula (${players.length} pemain, mula ${turnDirection === 'kanan' ? 'Kanan' : 'Kiri'}). ${players[openerIndex].name} memegang Sakk Spade (A♠) dan memulakan Pusingan 1.`
       ),
     ],
   };
@@ -123,7 +184,10 @@ export function createInitialGameState(config: GameConfig): GameState {
     });
   }
 
-  return createGameFromSeats(seats, config.deck);
+  return createGameFromSeats(seats, config.deck, {
+    turnDirection: config.turnDirection,
+    botDifficulty: config.botDifficulty,
+  });
 }
 
 export function getValidCards(state: GameState, playerId: string): Card[] {
@@ -220,11 +284,15 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
 
   const updatedTable = [...state.tableCards, newPlay];
   const logs = [...state.logs];
+  const knownVoidSuits =
+    isCut || isOffSuitRound1
+      ? addVoidSuit(state.knownVoidSuits ?? {}, playerId, leadSuit)
+      : state.knownVoidSuits ?? {};
 
   if (isCut) {
     const highestLeadPlay = getHighestLeadPlay(updatedTable, leadSuit);
     if (!highestLeadPlay) {
-      throw new Error('Tiada kad Bunga Semasa ditemui semasa Potong.');
+      throw new Error('Tiada kad Bunga Semasa ditemui semasa Kabin!!.');
     }
     const pickupPlayer = updatedPlayers.find((p) => p.id === highestLeadPlay.playerId)!;
     const pickupCount = updatedTable.length;
@@ -242,6 +310,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       players: updatedPlayers,
       leadSuit,
       tableCards: updatedTable,
+      knownVoidSuits,
       phase: 'round_resolving',
       totalCuts: state.totalCuts + 1,
       resolution: {
@@ -300,6 +369,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       players: updatedPlayers,
       leadSuit,
       tableCards: updatedTable,
+      knownVoidSuits,
       phase: 'round_resolving',
       resolution: {
         type: isRound1 ? 'round1_burn' : 'clean',
@@ -310,7 +380,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
     };
   }
 
-  // Advance clockwise to the next expected active player
+  // Advance to the next expected active player
   const nextPlayerId = state.expectedTurnPlayerIds[updatedTable.length];
   const nextTurnIndex = updatedPlayers.findIndex((p) => p.id === nextPlayerId);
 
@@ -319,6 +389,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
     players: updatedPlayers,
     leadSuit,
     tableCards: updatedTable,
+    knownVoidSuits,
     currentTurnIndex: nextTurnIndex,
     logs: logs.slice(-80),
   };
@@ -335,6 +406,7 @@ export function resolveRound(state: GameState): GameState {
   const logs = [...state.logs];
 
   let nextLeaderId: string;
+  let knownVoidSuits = state.knownVoidSuits ?? {};
 
   if (state.resolution.type === 'cut') {
     const pickupId = state.resolution.pickupPlayerId;
@@ -344,6 +416,7 @@ export function resolveRound(state: GameState): GameState {
     players = players.map((p) =>
       p.id === pickupId ? { ...p, hand: sortHand([...p.hand, ...pickedCards]) } : p
     );
+    knownVoidSuits = removeSuitsFromVoid(knownVoidSuits, pickupId, pickedCards);
     nextLeaderId = pickupId;
   } else {
     discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
@@ -398,21 +471,23 @@ export function resolveRound(state: GameState): GameState {
       tableCards: [],
       expectedTurnPlayerIds: [],
       discardPile,
+      knownVoidSuits,
       resolution: null,
       safeCounter,
       logs: logs.slice(-80),
     };
   }
 
-  // Edge Case 2: If the round winner became Safe, pass lead clockwise to next active player
+  // Edge Case 2: If the round winner became Safe, pass lead in configured turnDirection to next active player
+  const direction: TurnDirection = state.turnDirection ?? 'kiri';
   let nextLeaderIndex = players.findIndex((p) => p.id === nextLeaderId);
   if (nextLeaderIndex === -1 || players[nextLeaderIndex].status !== 'active') {
     const fallbackIdx = nextLeaderIndex === -1 ? state.roundLeaderIndex : nextLeaderIndex;
-    nextLeaderIndex = getNextActivePlayerIndex(players, fallbackIdx);
+    nextLeaderIndex = getNextActivePlayerIndex(players, fallbackIdx, direction);
   }
 
   const nextRound = state.roundNumber + 1;
-  const expectedTurnPlayerIds = getTurnOrderIds(players, nextLeaderIndex);
+  const expectedTurnPlayerIds = getTurnOrderIds(players, nextLeaderIndex, direction);
 
   return {
     ...state,
@@ -425,6 +500,7 @@ export function resolveRound(state: GameState): GameState {
     tableCards: [],
     expectedTurnPlayerIds,
     discardPile,
+    knownVoidSuits,
     resolution: null,
     safeCounter,
     logs: logs.slice(-80),
@@ -549,6 +625,8 @@ export function respondCardTransfer(
     return p;
   });
 
+  const knownVoidSuits = removeSuitsFromVoid(state.knownVoidSuits ?? {}, receiver.id, movedCards);
+
   const logs = [
     ...state.logs,
     makeLog(
@@ -573,6 +651,7 @@ export function respondCardTransfer(
     return {
       ...state,
       players,
+      knownVoidSuits,
       pendingTransfer: null,
       logs: logs.slice(-80),
     };
@@ -618,6 +697,7 @@ export function respondCardTransfer(
       tableCards: [],
       expectedTurnPlayerIds: [],
       discardPile,
+      knownVoidSuits,
       resolution: null,
       pendingTransfer: null,
       safeCounter,
@@ -626,6 +706,7 @@ export function respondCardTransfer(
   }
 
   // Update turn / leader pointers while >= 2 active players remain
+  const direction: TurnDirection = state.turnDirection ?? 'kiri';
   if (state.tableCards.length === 0) {
     let nextLeaderIndex: number;
     if (state.roundNumber === 1) {
@@ -635,12 +716,12 @@ export function respondCardTransfer(
       nextLeaderIndex =
         aceHolderIdx !== -1
           ? aceHolderIdx
-          : getNextActivePlayerIndex(players, state.roundLeaderIndex);
+          : getNextActivePlayerIndex(players, state.roundLeaderIndex, direction);
     } else {
       nextLeaderIndex =
         players[state.roundLeaderIndex].status === 'active'
           ? state.roundLeaderIndex
-          : getNextActivePlayerIndex(players, state.roundLeaderIndex);
+          : getNextActivePlayerIndex(players, state.roundLeaderIndex, direction);
     }
 
     return {
@@ -648,7 +729,8 @@ export function respondCardTransfer(
       players,
       roundLeaderIndex: nextLeaderIndex,
       currentTurnIndex: nextLeaderIndex,
-      expectedTurnPlayerIds: getTurnOrderIds(players, nextLeaderIndex),
+      expectedTurnPlayerIds: getTurnOrderIds(players, nextLeaderIndex, direction),
+      knownVoidSuits,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -661,6 +743,7 @@ export function respondCardTransfer(
     return {
       ...state,
       players,
+      knownVoidSuits,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -696,6 +779,7 @@ export function respondCardTransfer(
         winnerId: winner.id,
         discardedCount: state.tableCards.length,
       },
+      knownVoidSuits,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -710,6 +794,82 @@ export function respondCardTransfer(
     players,
     expectedTurnPlayerIds: newExpected,
     currentTurnIndex: nextTurnIndex,
+    knownVoidSuits,
+    pendingTransfer: null,
+    safeCounter,
+    logs: logs.slice(-80),
+  };
+}
+
+export function surrenderGame(state: GameState, playerId: string): GameState {
+  if (state.phase === 'game_over') {
+    return state;
+  }
+  const surrenderer = state.players.find((p) => p.id === playerId);
+  if (!surrenderer || surrenderer.status !== 'active') {
+    throw new Error('Hanya pemain aktif boleh menyerah kalah.');
+  }
+
+  let discardPile = [...state.discardPile];
+  let surrendererHand = [...surrenderer.hand];
+
+  if (state.tableCards.length > 0) {
+    if (surrendererHand.length === 0) {
+      const returned: Card[] = [];
+      for (const play of state.tableCards) {
+        if (play.playerId === playerId) {
+          returned.push(play.card);
+        } else {
+          discardPile.push(play.card);
+        }
+      }
+      surrendererHand = sortHand(returned);
+    } else {
+      discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
+    }
+  }
+
+  const otherActiveOrdered = state.players
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => p.id !== playerId && p.status === 'active')
+    .sort((a, b) => a.p.hand.length - b.p.hand.length || a.idx - b.idx);
+
+  let safeCounter = state.safeCounter;
+  const safeOrderMap = new Map<string, number>();
+  for (const { p } of otherActiveOrdered) {
+    safeCounter += 1;
+    safeOrderMap.set(p.id, safeCounter);
+  }
+
+  const players: Player[] = state.players.map((p) => {
+    if (p.id === playerId) {
+      return { ...p, hand: surrendererHand, status: 'kabin' };
+    }
+    const order = safeOrderMap.get(p.id);
+    if (order !== undefined) {
+      return { ...p, status: 'safe', safeOrder: order };
+    }
+    return p;
+  });
+
+  const logs = [
+    ...state.logs,
+    makeLog(
+      state.roundNumber,
+      'kabin',
+      `${surrenderer.name} MENYERAH KALAH (Surrender)! Semua pemain lain Selamat!`
+    ),
+  ];
+
+  return {
+    ...state,
+    players,
+    phase: 'game_over',
+    leadSuit: null,
+    tableCards: [],
+    expectedTurnPlayerIds: [],
+    discardPile,
+    resolution: null,
     pendingTransfer: null,
     safeCounter,
     logs: logs.slice(-80),

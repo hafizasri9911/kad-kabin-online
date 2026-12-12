@@ -10,7 +10,14 @@ import {
   type Database,
 } from 'firebase/database';
 import { createGameFromSeats } from '../engine/rules';
-import type { Card, GameState, SeatInfo, TransferMode } from '../engine/types';
+import type {
+  BotDifficulty,
+  Card,
+  GameState,
+  SeatInfo,
+  TransferMode,
+  TurnDirection,
+} from '../engine/types';
 import { toPublicState } from './serialize';
 
 export type RoomStatus = 'lobby' | 'playing' | 'closed';
@@ -20,6 +27,8 @@ export interface RoomMeta {
   hostName: string;
   status: RoomStatus;
   botCount: number;
+  turnDirection?: TurnDirection;
+  botDifficulty?: BotDifficulty;
   createdAt: number;
 }
 
@@ -72,6 +81,8 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
     hostName: name,
     status: 'lobby',
     botCount: 2,
+    turnDirection: 'kiri',
+    botDifficulty: 'medium',
     createdAt: Date.now(),
   };
 
@@ -152,6 +163,22 @@ export async function setBotCount(db: Database, code: string, botCount: number):
   await set(ref(db, `rooms/${code}/meta/botCount`), clamped);
 }
 
+export async function setRoomTurnDirection(
+  db: Database,
+  code: string,
+  direction: TurnDirection
+): Promise<void> {
+  await set(ref(db, `rooms/${code}/meta/turnDirection`), direction);
+}
+
+export async function setRoomBotDifficulty(
+  db: Database,
+  code: string,
+  difficulty: BotDifficulty
+): Promise<void> {
+  await set(ref(db, `rooms/${code}/meta/botDifficulty`), difficulty);
+}
+
 export async function leaveRoom(
   db: Database,
   code: string,
@@ -214,9 +241,10 @@ export async function startGame(
   code: string,
   seats: SeatInfo[],
   version = 1,
-  customDeck?: Card[]
+  customDeck?: Card[],
+  options?: { turnDirection?: TurnDirection; botDifficulty?: BotDifficulty }
 ): Promise<GameState> {
-  const initial = createGameFromSeats(seats, customDeck);
+  const initial = createGameFromSeats(seats, customDeck, options);
   await set(ref(db, `rooms/${code}/meta/status`), 'playing');
   await publishGame(db, code, initial, version);
   return initial;
@@ -278,6 +306,14 @@ export async function sendTransferCancel(
     uid,
     type: 'transfer_cancel',
     transferId,
+    ts: Date.now(),
+  });
+}
+
+export async function sendSurrender(db: Database, code: string, uid: string): Promise<void> {
+  await push(ref(db, `rooms/${code}/actions`), {
+    uid,
+    type: 'surrender',
     ts: Date.now(),
   });
 }

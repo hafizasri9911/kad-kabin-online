@@ -10,9 +10,13 @@ import {
   Minus,
   Play,
   Plus,
+  RotateCcw,
+  RotateCw,
   Share2,
 } from 'lucide-react';
 import { VoiceControls } from '../components/VoiceControls';
+import type { BotDifficulty, TurnDirection } from '../engine/types';
+import { BOT_DIFFICULTY_OPTIONS } from '../game/settings';
 import type { RoomMember, RoomMeta } from './roomApi';
 import type { VoiceChatState } from './voiceChat';
 
@@ -24,6 +28,8 @@ interface RoomLobbyProps {
   isHost: boolean;
   voice: VoiceChatState;
   onChangeBots: (count: number) => void;
+  onChangeTurnDirection: (dir: TurnDirection) => void;
+  onChangeBotDifficulty: (diff: BotDifficulty) => void;
   onStartGame: () => void;
   onLeave: () => void;
 }
@@ -36,6 +42,8 @@ export function RoomLobby({
   isHost,
   voice,
   onChangeBots,
+  onChangeTurnDirection,
+  onChangeBotDifficulty,
   onStartGame,
   onLeave,
 }: RoomLobbyProps) {
@@ -57,6 +65,10 @@ export function RoomLobby({
   const clampedBots = Math.min(maxBots, meta.botCount);
   const totalPlayers = onlineHumansCount + clampedBots;
   const canStart = totalPlayers >= 3 && totalPlayers <= 8;
+  const turnDirection: TurnDirection = meta.turnDirection ?? 'kiri';
+  const botDifficulty: BotDifficulty = meta.botDifficulty ?? 'medium';
+  const botDiffLabel =
+    BOT_DIFFICULTY_OPTIONS.find((o) => o.id === botDifficulty)?.label ?? 'Medium';
 
   const handleCopy = async () => {
     try {
@@ -234,9 +246,40 @@ export function RoomLobby({
             })}
           </div>
 
-          {/* Host Bot Stepper & Start */}
+          {/* Host Controls: Turn Direction, Bot Stepper, Bot Difficulty & Start */}
           {isHost ? (
-            <div className="pt-2 border-t border-emerald-400/15 space-y-3">
+            <div className="pt-2 border-t border-emerald-400/15 space-y-2.5">
+              {/* Arah Pusingan */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeTurnDirection('kanan')}
+                  className={[
+                    'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                    turnDirection === 'kanan'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                      : 'bg-emerald-900/50 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/60',
+                  ].join(' ')}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Mula Kanan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTurnDirection('kiri')}
+                  className={[
+                    'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                    turnDirection === 'kiri'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                      : 'bg-emerald-900/50 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/60',
+                  ].join(' ')}
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Mula Kiri</span>
+                </button>
+              </div>
+
+              {/* Bot AI Count */}
               <div className="flex items-center justify-between rounded-2xl bg-emerald-900/45 border border-emerald-400/15 px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-amber-300" />
@@ -273,6 +316,35 @@ export function RoomLobby({
                 </div>
               </div>
 
+              {/* Bot Difficulty Selector when >= 1 bot */}
+              {clampedBots > 0 && (
+                <div className="rounded-2xl bg-emerald-900/35 border border-emerald-400/15 p-2.5 space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/75 px-0.5">
+                    Tahap Bot AI
+                  </p>
+                  <div className="grid grid-cols-5 gap-1">
+                    {BOT_DIFFICULTY_OPTIONS.map((opt) => {
+                      const active = botDifficulty === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeBotDifficulty(opt.id)}
+                          className={[
+                            'py-1.5 px-1 rounded-lg border text-[10px] font-extrabold transition cursor-pointer truncate',
+                            active
+                              ? 'bg-amber-400 text-slate-950 border-amber-300'
+                              : 'bg-emerald-950/60 text-emerald-100 border-emerald-400/20 hover:bg-emerald-900/60',
+                          ].join(' ')}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={!canStart}
@@ -284,7 +356,11 @@ export function RoomLobby({
               </button>
             </div>
           ) : (
-            <div className="pt-2 border-t border-emerald-400/15 text-center py-2">
+            <div className="pt-2 border-t border-emerald-400/15 text-center py-2 space-y-1">
+              <p className="text-[11px] font-bold text-emerald-200/80">
+                Arah: {turnDirection === 'kanan' ? '↺ Mula Kanan' : '↻ Mula Kiri'}
+                {clampedBots > 0 ? ` • Bot: ${botDiffLabel}` : ''}
+              </p>
               <p className="text-xs font-semibold text-amber-200 animate-pulse">
                 Menunggu host memulakan permainan...
               </p>

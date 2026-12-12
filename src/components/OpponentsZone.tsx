@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Flame, Headphones } from 'lucide-react';
+import { ArrowLeftRight, Bot, CheckCircle2, Flame, Headphones } from 'lucide-react';
 import type { GamePhase, Player, RoundResolution } from '../engine/types';
 import { CardBack } from './CardBack';
 
@@ -23,6 +23,8 @@ interface OpponentsZoneProps {
   presence?: Record<string, boolean>;
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
+  canInitiateTransfer?: boolean;
+  onSelectOpponent?: (playerId: string) => void;
 }
 
 const FAN_ROTATIONS: Record<number, number[]> = {
@@ -41,6 +43,8 @@ export function OpponentsZone({
   presence,
   speakingIds,
   voiceIds,
+  canInitiateTransfer = false,
+  onSelectOpponent,
 }: OpponentsZoneProps) {
   const opponents = getOpponentsInSeatOrder(players, myId);
   const compactMode = opponents.length >= 5;
@@ -80,24 +84,27 @@ export function OpponentsZone({
 
           const fanCount = Math.min(opp.hand.length, compactMode ? 3 : 4);
           const angles = FAN_ROTATIONS[fanCount] ?? [];
+          const clickable = Boolean(
+            canInitiateTransfer && onSelectOpponent && opp.status === 'active'
+          );
 
-          return (
-            <div
-              key={opp.id}
-              className={[
-                'relative flex items-center gap-1.5 rounded-xl border transition-all duration-200',
-                compactMode ? 'px-1.5 py-1' : 'px-2 py-1.5',
-                isPickingUp
-                  ? 'bg-rose-950/85 border-rose-400 ring-2 ring-rose-400/60 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
-                  : isTurn
-                    ? 'bg-emerald-900/90 border-amber-400 ring-2 ring-amber-400/60 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
-                    : isSafe
-                      ? 'bg-emerald-950/45 border-emerald-400/20 opacity-75'
-                      : isKabin
-                        ? 'bg-rose-950/75 border-rose-400/50'
-                        : 'bg-emerald-950/60 border-emerald-400/15',
-              ].join(' ')}
-            >
+          const chipClasses = [
+            'relative flex items-center gap-1.5 rounded-xl border transition-all duration-200 text-left w-full',
+            compactMode ? 'px-1.5 py-1' : 'px-2 py-1.5',
+            clickable ? 'cursor-pointer hover:border-amber-300/70 active:scale-[0.98]' : '',
+            isPickingUp
+              ? 'bg-rose-950/85 border-rose-400 ring-2 ring-rose-400/60 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
+              : isTurn
+                ? 'bg-emerald-900/90 border-amber-400 ring-2 ring-amber-400/60 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
+                : isSafe
+                  ? 'bg-emerald-950/45 border-emerald-400/20 opacity-75'
+                  : isKabin
+                    ? 'bg-rose-950/75 border-rose-400/50'
+                    : 'bg-emerald-950/60 border-emerald-400/15',
+          ].join(' ');
+
+          const chipContent = (
+            <>
               {/* Avatar Initial with speaking ring */}
               <div
                 style={{ backgroundColor: opp.avatarColor }}
@@ -134,6 +141,9 @@ export function OpponentsZone({
                       ].join(' ')}
                     />
                   )}
+                  {clickable && (
+                    <ArrowLeftRight className="w-2.5 h-2.5 text-amber-300/75 shrink-0 ml-auto" />
+                  )}
                 </div>
 
                 {isOffline ? (
@@ -148,17 +158,12 @@ export function OpponentsZone({
                 ) : isKabin ? (
                   <div className="inline-flex items-center gap-0.5 text-[10px] font-black text-rose-300">
                     <Flame className="w-3 h-3 shrink-0" />
-                    <span>KABIN</span>
+                    <span>KALAH!</span>
                   </div>
                 ) : (
                   <div className="flex items-center gap-1 mt-0.5">
                     {fanCount > 0 && (
-                      <div
-                        className={[
-                          'flex items-center pl-0.5 shrink-0',
-                          compactMode ? '-space-x-2' : '-space-x-2',
-                        ].join(' ')}
-                      >
+                      <div className="flex items-center pl-0.5 shrink-0 -space-x-2">
                         {angles.map((deg, idx) => (
                           <div
                             key={idx}
@@ -192,6 +197,22 @@ export function OpponentsZone({
                   +{resolution.pickupCount}
                 </span>
               )}
+            </>
+          );
+
+          return clickable ? (
+            <button
+              key={opp.id}
+              type="button"
+              onClick={() => onSelectOpponent!(opp.id)}
+              title={`Minta atau offer semua kad kepada ${opp.name}`}
+              className={chipClasses}
+            >
+              {chipContent}
+            </button>
+          ) : (
+            <div key={opp.id} className={chipClasses}>
+              {chipContent}
             </div>
           );
         })}

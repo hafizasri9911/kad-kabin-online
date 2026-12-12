@@ -9,6 +9,8 @@ interface Snapshot {
   resolutionType: string | null;
   safeCounter: number;
   currentTurnPlayerId: string | null;
+  pendingTransferId: string | null;
+  lastLogId: string | null;
 }
 
 export function useGameSounds(view: GameState | null, myId: string): void {
@@ -23,6 +25,8 @@ export function useGameSounds(view: GameState | null, myId: string): void {
     const currentTurnPlayerId =
       view.phase === 'playing' ? (view.players[view.currentTurnIndex]?.id ?? null) : null;
     const resolutionType = view.resolution?.type ?? null;
+    const pendingTransferId = view.pendingTransfer?.id ?? null;
+    const lastLog = view.logs[view.logs.length - 1] ?? null;
 
     const nextSnap: Snapshot = {
       gameId: view.gameId,
@@ -31,6 +35,8 @@ export function useGameSounds(view: GameState | null, myId: string): void {
       resolutionType,
       safeCounter: view.safeCounter,
       currentTurnPlayerId,
+      pendingTransferId,
+      lastLogId: lastLog?.id ?? null,
     };
 
     const prev = prevRef.current;
@@ -62,6 +68,24 @@ export function useGameSounds(view: GameState | null, myId: string): void {
       }
     } else if (nextSnap.safeCounter > prev.safeCounter) {
       sound.safe();
+    }
+
+    if (
+      nextSnap.pendingTransferId &&
+      nextSnap.pendingTransferId !== prev.pendingTransferId &&
+      view.pendingTransfer?.targetId === myId
+    ) {
+      sound.turn();
+      navigator.vibrate?.(40);
+    }
+
+    if (
+      nextSnap.lastLogId &&
+      nextSnap.lastLogId !== prev.lastLogId &&
+      lastLog?.type === 'transfer' &&
+      lastLog.message.includes('mengambil semua')
+    ) {
+      sound.shuffle();
     }
 
     if (

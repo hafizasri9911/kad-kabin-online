@@ -94,7 +94,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   <div>
                     <p className="text-sm font-bold text-white">Kesan Bunyi Kad</p>
                     <p className="text-[11px] text-emerald-200/70">
-                      Bunyi kocok, letak kad, potong &amp; giliran
+                      Bunyi kocok, letak kad, Kabin!! &amp; giliran
                     </p>
                   </div>
                 </div>

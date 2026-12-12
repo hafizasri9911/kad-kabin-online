@@ -52,11 +52,24 @@ export type RoundResolution =
       pickupCount: number;
     };
 
+export type TransferMode = 'take' | 'offer';
+
+export interface PendingTransfer {
+  id: string;
+  mode: TransferMode;
+  initiatorId: string;
+  targetId: string;
+  fromPlayerId: string;
+  toPlayerId: string;
+  cardCount: number;
+  createdAt: number;
+}
+
 export interface LogEntry {
   id: string;
   round: number;
   message: string;
-  type: 'play' | 'potong' | 'burn' | 'safe' | 'kabin' | 'info';
+  type: 'play' | 'potong' | 'burn' | 'safe' | 'kabin' | 'transfer' | 'info';
 }
 
 export type GamePhase = 'playing' | 'round_resolving' | 'game_over';
@@ -73,6 +86,7 @@ export interface GameState {
   expectedTurnPlayerIds: string[];
   discardPile: Card[];
   resolution: RoundResolution | null;
+  pendingTransfer: PendingTransfer | null;
   safeCounter: number;
   totalCuts: number;
   logs: LogEntry[];

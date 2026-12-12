@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getValidCards, isCardCutting } from '../engine/rules';
-import type { GameState } from '../engine/types';
+import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
 import { sound } from '../utils/sound';
 import { DealAnimation } from './DealAnimation';
@@ -12,6 +12,7 @@ import { RulesModal } from './RulesModal';
 import { SettingsModal } from './SettingsModal';
 import { TableArena } from './TableArena';
 import { TopBar } from './TopBar';
+import { TransferModal } from './TransferModal';
 
 interface GameTableProps {
   view: GameState;
@@ -25,6 +26,9 @@ interface GameTableProps {
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
   onPlayCard: (cardId: string) => void;
+  onRequestTransfer?: (targetId: string, mode: TransferMode) => void;
+  onRespondTransfer?: (accept: boolean) => void;
+  onCancelTransfer?: () => void;
   onPlayAgain?: () => void;
   onToggleFastBot?: () => void;
   onExit: () => void;
@@ -42,6 +46,9 @@ export function GameTable({
   speakingIds,
   voiceIds,
   onPlayCard,
+  onRequestTransfer,
+  onRespondTransfer,
+  onCancelTransfer,
   onPlayAgain,
   onToggleFastBot,
   onExit,
@@ -50,6 +57,8 @@ export function GameTable({
   const [showRules, setShowRules] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
   const [dealingGameId, setDealingGameId] = useState<string | null>(() =>
     view.roundNumber === 1 && view.tableCards.length === 0 ? view.gameId : null
   );
@@ -88,18 +97,33 @@ export function GameTable({
   }, [view]);
 
   const validCardIds = useMemo(() => {
-    if (!me || handLocked) return new Set<string>();
+    if (!me || handLocked || view.pendingTransfer) return new Set<string>();
     const valid = getValidCards(view, me.id);
     return new Set(valid.map((c) => c.id));
   }, [view, me, handLocked]);
 
   const humanCanCut = useMemo(() => {
-    if (!me || !currentTurnPlayer || currentTurnPlayer.id !== myId || handLocked) {
+    if (!me || !currentTurnPlayer || currentTurnPlayer.id !== myId || handLocked || view.pendingTransfer) {
       return false;
     }
     const valid = getValidCards(view, me.id);
     return valid.some((c) => isCardCutting(view, me.id, c));
   }, [view, me, currentTurnPlayer, myId, handLocked]);
+
+  const canInitiateTransfer = Boolean(
+    onRequestTransfer &&
+      me &&
+      me.status === 'active' &&
+      view.phase === 'playing' &&
+      !view.pendingTransfer &&
+      !handLocked &&
+      view.players.some((p) => p.id !== myId && p.status === 'active')
+  );
+
+  const openTransferFor = (targetId: string | null) => {
+    setTransferTargetId(targetId);
+    setTransferOpen(true);
+  };
 
   const handleSelectCard = (cardId: string) => {
     sound.select();
@@ -135,6 +159,8 @@ export function GameTable({
         presence={presence}
         speakingIds={speakingIds}
         voiceIds={voiceIds}
+        canInitiateTransfer={canInitiateTransfer}
+        onSelectOpponent={(pid) => openTransferFor(pid)}
       />
 
       <TableArena
@@ -157,9 +183,25 @@ export function GameTable({
           selectedCardId={selectedCardId}
           handLocked={handLocked}
           fastBotSpeed={fastBotSpeed}
+          canOpenTransfer={canInitiateTransfer}
+          onOpenTransfer={() => openTransferFor(null)}
           onSelectCard={handleSelectCard}
           onPlayCard={handlePlay}
           onToggleFastBot={onToggleFastBot}
+        />
+      )}
+
+      {onRequestTransfer && onRespondTransfer && onCancelTransfer && (
+        <TransferModal
+          open={transferOpen}
+          initialTargetId={transferTargetId}
+          players={view.players}
+          myId={myId}
+          pendingTransfer={view.pendingTransfer}
+          onClosePicker={() => setTransferOpen(false)}
+          onRequestTransfer={onRequestTransfer}
+          onRespondTransfer={onRespondTransfer}
+          onCancelTransfer={onCancelTransfer}
         />
       )}
 

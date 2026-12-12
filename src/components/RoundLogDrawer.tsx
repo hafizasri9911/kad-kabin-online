@@ -13,6 +13,7 @@ const BADGE_STYLE: Record<LogEntry['type'], string> = {
   safe: 'border-l-emerald-400 bg-emerald-900/45 text-emerald-100',
   kabin: 'border-l-amber-400 bg-rose-950/65 text-amber-200 font-bold',
   burn: 'border-l-sky-400 bg-emerald-900/35 text-sky-100',
+  transfer: 'border-l-amber-400 bg-amber-950/40 text-amber-100',
   play: 'border-l-emerald-500/40 bg-emerald-900/25 text-emerald-100/85',
   info: 'border-l-amber-300 bg-emerald-900/45 text-amber-100',
 };

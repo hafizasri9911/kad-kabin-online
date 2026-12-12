@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { CheckCircle2, FastForward, Flame, Send } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, FastForward, Flame, Send } from 'lucide-react';
 import { formatCard, isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
 import { isCardCutting } from '../engine/rules';
 import type { Card, GameState } from '../engine/types';
@@ -12,6 +12,8 @@ interface PlayerHandProps {
   selectedCardId: string | null;
   handLocked?: boolean;
   fastBotSpeed?: boolean;
+  canOpenTransfer?: boolean;
+  onOpenTransfer?: () => void;
   onSelectCard: (cardId: string) => void;
   onPlayCard: (cardId: string) => void;
   onToggleFastBot?: () => void;
@@ -24,6 +26,8 @@ export function PlayerHand({
   selectedCardId,
   handLocked = false,
   fastBotSpeed = false,
+  canOpenTransfer = false,
+  onOpenTransfer,
   onSelectCard,
   onPlayCard,
   onToggleFastBot,
@@ -31,6 +35,7 @@ export function PlayerHand({
   const me = state.players.find((p) => p.id === myId)!;
   const isMyTurn =
     !handLocked &&
+    !state.pendingTransfer &&
     state.phase === 'playing' &&
     state.players[state.currentTurnIndex]?.id === myId &&
     me.status === 'active';
@@ -56,7 +61,7 @@ export function PlayerHand({
                 Anda Selamat! (Tempat ke-{me.safeOrder})
               </p>
               <p className="text-[11px] text-emerald-200/80">
-                Menonton baki pemain sehingga Kabin ditentukan...
+                Menonton baki pemain sehingga permainan tamat...
               </p>
             </div>
           </div>
@@ -105,7 +110,7 @@ export function PlayerHand({
     } else if (state.roundNumber === 1) {
       hintText = 'Tiada Spade — buang mana-mana kad (selamat)';
     } else {
-      hintText = 'Tiada bunga sama — pilih kad untuk POTONG!';
+      hintText = 'Tiada bunga sama — pilih kad untuk KABIN!!';
     }
   }
 
@@ -180,7 +185,7 @@ export function PlayerHand({
             </span>
           </div>
 
-          {selectedCard && isMyTurn && (
+          {selectedCard && isMyTurn ? (
             <button
               type="button"
               onClick={() => onPlayCard(selectedCard.id)}
@@ -197,14 +202,23 @@ export function PlayerHand({
                 <Send className="w-3.5 h-3.5" />
               )}
               <span>
-                {selectedIsCut ? 'POTONG!' : 'Letak Kad'} (
+                {selectedIsCut ? 'KABIN!!' : 'Letak Kad'} (
                 <span className={isRedSuit(selectedCard.suit) && !selectedIsCut ? 'text-rose-700' : ''}>
                   {formatCard(selectedCard)}
                 </span>
                 )
               </span>
             </button>
-          )}
+          ) : canOpenTransfer && onOpenTransfer ? (
+            <button
+              type="button"
+              onClick={onOpenTransfer}
+              className="h-8 px-2.5 rounded-xl bg-emerald-800/85 hover:bg-emerald-700/90 border border-emerald-300/30 text-emerald-50 font-bold text-[11px] inline-flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Ambil/Offer</span>
+            </button>
+          ) : null}
         </div>
 
         {/* Adaptive Card Hand */}

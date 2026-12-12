@@ -1,5 +1,5 @@
 import { getHighestLeadPlay, getValidCards } from './rules';
-import type { Card, GameState, Suit } from './types';
+import type { Card, GameState, PendingTransfer, Suit } from './types';
 
 function groupBySuit(cards: readonly Card[]): Record<Suit, Card[]> {
   const groups: Record<Suit, Card[]> = {
@@ -117,4 +117,16 @@ export function chooseAiCard(state: GameState, playerId: string): Card {
 
   // Forced to take temporary highest lead -> play lowest winning card to minimize pain / conserve options
   return cardsAboveMax[0] ?? sortedAsc[0];
+}
+
+export function chooseAiTransferResponse(
+  _state: GameState,
+  pending: PendingTransfer
+): boolean {
+  // If someone asks to take all of the bot's cards, bot happily gives them up to become Selamat!
+  if (pending.mode === 'take' && pending.fromPlayerId === pending.targetId) {
+    return true;
+  }
+  // If someone offers their cards to the bot, bot smartly declines taking extra cards.
+  return false;
 }

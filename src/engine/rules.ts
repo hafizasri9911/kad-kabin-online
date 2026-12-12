@@ -1,5 +1,5 @@
 import { createDeck, dealCards, formatCard, shuffleDeck, sortHand, SUIT_LABEL_MS, SUIT_SYMBOL } from './deck';
-import type { Card, GameConfig, GameState, LogEntry, Player, SeatInfo, Suit, TablePlay } from './types';
+import type { Card, GameConfig, GameState, LogEntry, PendingTransfer, Player, SeatInfo, Suit, TablePlay, TransferMode } from './types';
 
 export const BOT_PROFILES: ReadonlyArray<{ name: string; avatarColor: string }> = [
   { name: 'Amir', avatarColor: '#f59e0b' },
@@ -88,6 +88,7 @@ export function createGameFromSeats(seats: SeatInfo[], customDeck?: Card[]): Gam
     expectedTurnPlayerIds,
     discardPile: [],
     resolution: null,
+    pendingTransfer: null,
     safeCounter: 0,
     totalCuts: 0,
     logs: [
@@ -182,6 +183,9 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
   if (state.phase !== 'playing') {
     throw new Error('Tidak boleh meletakkan kad ketika fasa bukan bermain.');
   }
+  if (state.pendingTransfer) {
+    throw new Error('Selesaikan tawaran kad terlebih dahulu.');
+  }
 
   const currentPlayer = state.players[state.currentTurnIndex];
   if (!currentPlayer || currentPlayer.id !== playerId) {
@@ -229,7 +233,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       makeLog(
         state.roundNumber,
         'potong',
-        `${currentPlayer.name} POTONG dengan ${formatCard(chosenCard)}! ${pickupPlayer.name} kutip ${pickupCount} kad.`
+        `${currentPlayer.name} KABIN!! dengan ${formatCard(chosenCard)}! ${pickupPlayer.name} kutip ${pickupCount} kad.`
       )
     );
 
@@ -381,7 +385,7 @@ export function resolveRound(state: GameState): GameState {
         makeLog(
           state.roundNumber,
           'kabin',
-          `KABIN! ${remainingActive[0].name} pemain terakhir memegang kad!`
+          `KALAH! ${remainingActive[0].name} pemain terakhir memegang kad!`
         )
       );
     }
@@ -422,6 +426,291 @@ export function resolveRound(state: GameState): GameState {
     expectedTurnPlayerIds,
     discardPile,
     resolution: null,
+    safeCounter,
+    logs: logs.slice(-80),
+  };
+}
+
+export function requestCardTransfer(
+  state: GameState,
+  initiatorId: string,
+  targetId: string,
+  mode: TransferMode
+): GameState {
+  if (state.phase !== 'playing') {
+    throw new Error('Tawaran kad hanya boleh dibuat semasa bermain.');
+  }
+  if (state.pendingTransfer) {
+    throw new Error('Masih ada tawaran kad yang belum dijawab.');
+  }
+  if (initiatorId === targetId) {
+    throw new Error('Tidak boleh memilih diri sendiri.');
+  }
+
+  const initiator = state.players.find((p) => p.id === initiatorId);
+  const target = state.players.find((p) => p.id === targetId);
+  if (!initiator || initiator.status !== 'active') {
+    throw new Error('Pemula tidak aktif.');
+  }
+  if (!target || target.status !== 'active') {
+    throw new Error('Pemain sasaran tidak aktif.');
+  }
+
+  const fromPlayer = mode === 'take' ? target : initiator;
+  const toPlayer = mode === 'take' ? initiator : target;
+  if (fromPlayer.hand.length === 0) {
+    throw new Error('Tiada kad untuk dipindahkan.');
+  }
+
+  const pendingTransfer: PendingTransfer = {
+    id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    mode,
+    initiatorId,
+    targetId,
+    fromPlayerId: fromPlayer.id,
+    toPlayerId: toPlayer.id,
+    cardCount: fromPlayer.hand.length,
+    createdAt: Date.now(),
+  };
+
+  const logMsg =
+    mode === 'take'
+      ? `${initiator.name} minta ambil semua ${fromPlayer.hand.length} kad ${target.name}.`
+      : `${initiator.name} offer semua ${fromPlayer.hand.length} kad dia kepada ${target.name}.`;
+
+  return {
+    ...state,
+    pendingTransfer,
+    logs: [...state.logs, makeLog(state.roundNumber, 'transfer', logMsg)].slice(-80),
+  };
+}
+
+export function cancelCardTransfer(state: GameState, actorId: string): GameState {
+  if (!state.pendingTransfer) return state;
+  if (actorId !== state.pendingTransfer.initiatorId && actorId !== 'timeout') {
+    return state;
+  }
+
+  const initiator = state.players.find((p) => p.id === state.pendingTransfer!.initiatorId);
+  const target = state.players.find((p) => p.id === state.pendingTransfer!.targetId);
+  const msg =
+    actorId === 'timeout'
+      ? `Tawaran kad kepada ${target?.name ?? 'pemain'} tamat tempoh.`
+      : `${initiator?.name ?? 'Pemain'} membatalkan tawaran kad.`;
+
+  return {
+    ...state,
+    pendingTransfer: null,
+    logs: [...state.logs, makeLog(state.roundNumber, 'info', msg)].slice(-80),
+  };
+}
+
+export function respondCardTransfer(
+  state: GameState,
+  responderId: string,
+  accept: boolean
+): GameState {
+  const pending = state.pendingTransfer;
+  if (!pending || state.phase !== 'playing') {
+    throw new Error('Tiada tawaran kad aktif.');
+  }
+  if (pending.targetId !== responderId) {
+    throw new Error('Bukan giliran anda untuk menjawab tawaran ini.');
+  }
+
+  const target = state.players.find((p) => p.id === pending.targetId)!;
+  const initiator = state.players.find((p) => p.id === pending.initiatorId)!;
+
+  if (!accept) {
+    const declineMsg =
+      pending.mode === 'take'
+        ? `${target.name} menolak — tidak bagi kad kepada ${initiator.name}.`
+        : `${target.name} menolak tawaran kad daripada ${initiator.name}.`;
+
+    return {
+      ...state,
+      pendingTransfer: null,
+      logs: [...state.logs, makeLog(state.roundNumber, 'transfer', declineMsg)].slice(-80),
+    };
+  }
+
+  const giver = state.players.find((p) => p.id === pending.fromPlayerId)!;
+  const receiver = state.players.find((p) => p.id === pending.toPlayerId)!;
+  const movedCards = [...giver.hand];
+  const movedCount = movedCards.length;
+
+  let players = state.players.map((p) => {
+    if (p.id === giver.id) {
+      return { ...p, hand: [] };
+    }
+    if (p.id === receiver.id) {
+      return { ...p, hand: sortHand([...p.hand, ...movedCards]) };
+    }
+    return p;
+  });
+
+  const logs = [
+    ...state.logs,
+    makeLog(
+      state.roundNumber,
+      'transfer',
+      `${receiver.name} mengambil semua ${movedCount} kad daripada ${giver.name}!`
+    ),
+  ];
+
+  // Check if giver currently holds highest Lead Suit card on table in Round 2+
+  const highestLead = getHighestLeadPlay(state.tableCards, state.leadSuit);
+  const giverAtCutRisk = state.roundNumber >= 2 && highestLead?.playerId === giver.id;
+
+  if (giverAtCutRisk) {
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'info',
+        `${giver.name} kini 0 kad (menunggu pusingan selesai kerana memegang kad tertinggi di meja).`
+      )
+    );
+    return {
+      ...state,
+      players,
+      pendingTransfer: null,
+      logs: logs.slice(-80),
+    };
+  }
+
+  let safeCounter = state.safeCounter;
+  const activeBefore = players.filter((p) => p.status === 'active').length;
+  if (activeBefore > 1) {
+    safeCounter += 1;
+    players = players.map((p) =>
+      p.id === giver.id ? { ...p, status: 'safe', safeOrder: safeCounter } : p
+    );
+    logs.push(
+      makeLog(state.roundNumber, 'safe', `${giver.name} SELAMAT! (Tempat ke-${safeCounter})`)
+    );
+  }
+
+  const remainingActive = players.filter((p) => p.status === 'active');
+
+  if (remainingActive.length <= 1) {
+    let discardPile = [...state.discardPile];
+    if (state.tableCards.length > 0) {
+      discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
+    }
+
+    if (remainingActive.length === 1) {
+      const loserId = remainingActive[0].id;
+      players = players.map((p) => (p.id === loserId ? { ...p, status: 'kabin' } : p));
+      logs.push(
+        makeLog(
+          state.roundNumber,
+          'kabin',
+          `KALAH! ${remainingActive[0].name} pemain terakhir memegang kad!`
+        )
+      );
+    }
+
+    return {
+      ...state,
+      players,
+      phase: 'game_over',
+      leadSuit: null,
+      tableCards: [],
+      expectedTurnPlayerIds: [],
+      discardPile,
+      resolution: null,
+      pendingTransfer: null,
+      safeCounter,
+      logs: logs.slice(-80),
+    };
+  }
+
+  // Update turn / leader pointers while >= 2 active players remain
+  if (state.tableCards.length === 0) {
+    let nextLeaderIndex: number;
+    if (state.roundNumber === 1) {
+      const aceHolderIdx = players.findIndex(
+        (p) => p.status === 'active' && p.hand.some((c) => c.id === ACE_OF_SPADES_ID)
+      );
+      nextLeaderIndex =
+        aceHolderIdx !== -1
+          ? aceHolderIdx
+          : getNextActivePlayerIndex(players, state.roundLeaderIndex);
+    } else {
+      nextLeaderIndex =
+        players[state.roundLeaderIndex].status === 'active'
+          ? state.roundLeaderIndex
+          : getNextActivePlayerIndex(players, state.roundLeaderIndex);
+    }
+
+    return {
+      ...state,
+      players,
+      roundLeaderIndex: nextLeaderIndex,
+      currentTurnIndex: nextLeaderIndex,
+      expectedTurnPlayerIds: getTurnOrderIds(players, nextLeaderIndex),
+      pendingTransfer: null,
+      safeCounter,
+      logs: logs.slice(-80),
+    };
+  }
+
+  // Table already has cards played in this round
+  const alreadyPlayed = state.tableCards.some((tp) => tp.playerId === giver.id);
+  if (alreadyPlayed) {
+    return {
+      ...state,
+      players,
+      pendingTransfer: null,
+      safeCounter,
+      logs: logs.slice(-80),
+    };
+  }
+
+  const newExpected = state.expectedTurnPlayerIds.filter((id) => id !== giver.id);
+  if (state.tableCards.length >= newExpected.length) {
+    const winnerPlay = getHighestLeadPlay(state.tableCards, state.leadSuit);
+    if (!winnerPlay) {
+      throw new Error('Tiada kad Bunga Semasa ditemui pada akhir pusingan.');
+    }
+    const winner = players.find((p) => p.id === winnerPlay.playerId)!;
+    const isRound1 = state.roundNumber === 1;
+
+    logs.push(
+      makeLog(
+        state.roundNumber,
+        'burn',
+        isRound1
+          ? `Pusingan 1 selesai — ${state.tableCards.length} kad dibuang. ${winner.name} mula Pusingan 2.`
+          : `Pusingan bersih! ${state.tableCards.length} kad dibuang. ${winner.name} paling tinggi (${formatCard(winnerPlay.card)}).`
+      )
+    );
+
+    return {
+      ...state,
+      players,
+      expectedTurnPlayerIds: newExpected,
+      phase: 'round_resolving',
+      resolution: {
+        type: isRound1 ? 'round1_burn' : 'clean',
+        winnerId: winner.id,
+        discardedCount: state.tableCards.length,
+      },
+      pendingTransfer: null,
+      safeCounter,
+      logs: logs.slice(-80),
+    };
+  }
+
+  const nextPlayerId = newExpected[state.tableCards.length];
+  const nextTurnIndex = players.findIndex((p) => p.id === nextPlayerId);
+
+  return {
+    ...state,
+    players,
+    expectedTurnPlayerIds: newExpected,
+    currentTurnIndex: nextTurnIndex,
+    pendingTransfer: null,
     safeCounter,
     logs: logs.slice(-80),
   };

@@ -31,7 +31,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
             <div className="flex items-center justify-between px-5 py-4 border-b border-emerald-400/15">
               <div>
                 <h2 className="text-lg font-black text-white">Peraturan Permainan Kabin</h2>
-                <p className="text-xs text-emerald-200/75">Versi Asal (&ldquo;Potong&rdquo;)</p>
+                <p className="text-xs text-emerald-200/75">Versi &ldquo;Kabin!!&rdquo; &amp; Ambil/Offer Kad</p>
               </div>
               <button
                 type="button"
@@ -61,7 +61,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   2. Pusingan 1 (Pusingan Selamat)
                 </h3>
                 <p>
-                  Pemegang <span className="font-bold text-white">Ace Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah jam dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Potong/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang A♠ mengetuai Pusingan 2.
+                  Pemegang <span className="font-bold text-white">Ace Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah jam dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Kabin!!/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang A♠ mengetuai Pusingan 2.
                 </p>
               </div>
 
@@ -76,26 +76,35 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
 
               <div>
                 <h3 className="font-extrabold text-rose-400 text-xs uppercase tracking-wider mb-1">
-                  4. &ldquo;POTONG!&rdquo; (Kutip Semua Kad)
+                  4. &ldquo;KABIN!!&rdquo; (Kutip Semua Kad)
                 </h3>
                 <p>
-                  Mulai Pusingan 2, jika seorang pemain TIADA kad bunga semasa, dia boleh meletakkan sebarang kad bunga lain untuk <span className="font-bold text-rose-300">POTONG</span>. Pusingan berhenti serta-merta! Pemain yang meletakkan <span className="font-bold text-white">kad bunga semasa paling tinggi</span> di atas meja wajib mengutip SEMUA kad di atas meja (termasuk kad pemotong) dan memulakan pusingan seterusnya.
+                  Mulai Pusingan 2, jika seorang pemain TIADA kad bunga semasa, dia boleh meletakkan sebarang kad bunga lain untuk <span className="font-bold text-rose-300">KABIN!!</span>. Pusingan berhenti serta-merta! Pemain yang meletakkan <span className="font-bold text-white">kad bunga semasa paling tinggi</span> di atas meja wajib mengutip SEMUA kad di atas meja (termasuk kad pemotong) dan memulakan pusingan seterusnya.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-1">
+                  5. Minta Ambil / Offer Semua Kad
+                </h3>
+                <p>
+                  Bila-bila masa semasa bermain, tekan nama pemain lain (atau butang <span className="font-bold text-white">Ambil/Offer</span>) untuk meminta semua kad mereka atau menawarkan semua kad anda. Jika dipersetujui, pemain yang menyerahkan semua kad terus <span className="font-bold text-emerald-300">Selamat!</span> (kecuali jika dia memegang kad tertinggi di meja pada pusingan itu — perlu tunggu pusingan selesai dahulu).
                 </p>
               </div>
 
               <div>
                 <h3 className="font-extrabold text-emerald-300 text-xs uppercase tracking-wider mb-1">
-                  5. Selamat &amp; KABIN!
+                  6. Selamat &amp; KALAH!
                 </h3>
                 <ul className="list-disc pl-4 space-y-1">
                   <li>
                     Pemain yang menamatkan pusingan dengan 0 kad diisytiharkan <span className="font-bold text-emerald-300">Selamat!</span> dan keluar daripada giliran.
                   </li>
                   <li>
-                    <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda memotong pusingan itu, anda belum selamat dan perlu mengutip kad di meja.
+                    <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda membuat <span className="font-bold text-rose-300">Kabin!!</span> pada pusingan itu, anda belum selamat dan perlu mengutip kad di meja.
                   </li>
                   <li>
-                    Pemain terakhir yang masih memegang kad diisytiharkan kalah — <span className="font-black text-rose-400">KABIN!</span>
+                    Pemain terakhir yang masih memegang kad diisytiharkan kalah — <span className="font-black text-rose-400">KALAH!</span>
                   </li>
                 </ul>
               </div>

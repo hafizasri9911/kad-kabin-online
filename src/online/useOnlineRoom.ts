@@ -7,13 +7,29 @@ import {
   type Database,
 } from 'firebase/database';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOT_PROFILES, playCard } from '../engine/rules';
-import type { Card, GameState, Player, RoundResolution, SeatInfo } from '../engine/types';
+import {
+  BOT_PROFILES,
+  cancelCardTransfer,
+  playCard,
+  requestCardTransfer,
+  respondCardTransfer,
+} from '../engine/rules';
+import type {
+  Card,
+  GameState,
+  Player,
+  RoundResolution,
+  SeatInfo,
+  TransferMode,
+} from '../engine/types';
 import { useGameDriver } from '../game/useGameDriver';
 import {
   leaveRoom,
   publishGame,
   sendAction,
+  sendTransferCancel,
+  sendTransferRequest,
+  sendTransferResponse,
   setBotCount,
   setupPresence,
   startGame,
@@ -32,10 +48,38 @@ interface RawHandPayload {
   version: number;
 }
 
-interface ActionPayload {
-  uid: string;
-  cardId: string;
-  ts: number;
+type ActionPayload =
+  | {
+      uid: string;
+      type?: 'play';
+      cardId: string;
+      ts: number;
+    }
+  | {
+      uid: string;
+      type: 'transfer_request';
+      targetId: string;
+      mode: TransferMode;
+      ts: number;
+    }
+  | {
+      uid: string;
+      type: 'transfer_response';
+      transferId: string;
+      accept: boolean;
+      ts: number;
+    }
+  | {
+      uid: string;
+      type: 'transfer_cancel';
+      transferId: string;
+      ts: number;
+    };
+
+function getPublishSignature(s: GameState): string {
+  const lastLogId = s.logs[s.logs.length - 1]?.id ?? '';
+  const playerSnap = s.players.map((p) => `${p.status}:${p.hand.length}`).join(',');
+  return `${s.gameId}|${s.roundNumber}|${s.tableCards.length}|${s.phase}|${s.currentTurnIndex}|${s.safeCounter}|${s.pendingTransfer?.id ?? 'none'}|${lastLogId}|${playerSnap}`;
 }
 
 export interface OnlineRoomHook {
@@ -48,6 +92,9 @@ export interface OnlineRoomHook {
   hostOffline: boolean;
   closedByHost: boolean;
   playMyCard: (cardId: string) => void;
+  requestTransfer: (targetId: string, mode: TransferMode) => void;
+  respondTransfer: (accept: boolean) => void;
+  cancelTransfer: () => void;
   updateBots: (count: number) => void;
   startOrRestartGame: () => Promise<void>;
   exitRoom: () => Promise<void>;
@@ -174,7 +221,7 @@ export function useOnlineRoom(
       if (privSnap.exists()) {
         try {
           const parsed = JSON.parse((privSnap.val() as { json: string }).json) as GameState;
-          lastPublishedSigRef.current = `${parsed.gameId}:${parsed.roundNumber}:${parsed.tableCards.length}:${parsed.phase}:${parsed.currentTurnIndex}`;
+          lastPublishedSigRef.current = getPublishSignature(parsed);
           setHostState(parsed);
         } catch {
           // ignore
@@ -200,7 +247,7 @@ export function useOnlineRoom(
   // Host: publish state changes to RTDB
   useEffect(() => {
     if (!isHost || !hostState) return;
-    const sig = `${hostState.gameId}:${hostState.roundNumber}:${hostState.tableCards.length}:${hostState.phase}:${hostState.currentTurnIndex}`;
+    const sig = getPublishSignature(hostState);
     if (sig === lastPublishedSigRef.current) return;
     lastPublishedSigRef.current = sig;
 
@@ -217,12 +264,26 @@ export function useOnlineRoom(
     const unsub = onChildAdded(actionsRef, (snap) => {
       const action = snap.val() as ActionPayload | null;
       remove(snap.ref).catch(() => {});
-      if (!action || !action.uid || !action.cardId) return;
+      if (!action || !action.uid) return;
 
       setHostState((prev) => {
         if (!prev || prev.phase !== 'playing') return prev;
         try {
-          return playCard(prev, action.uid, action.cardId);
+          if (action.type === 'transfer_request') {
+            return requestCardTransfer(prev, action.uid, action.targetId, action.mode);
+          }
+          if (action.type === 'transfer_response') {
+            if (prev.pendingTransfer?.id !== action.transferId) return prev;
+            return respondCardTransfer(prev, action.uid, action.accept);
+          }
+          if (action.type === 'transfer_cancel') {
+            if (prev.pendingTransfer?.id !== action.transferId) return prev;
+            return cancelCardTransfer(prev, action.uid);
+          }
+          if ('cardId' in action && action.cardId) {
+            return playCard(prev, action.uid, action.cardId);
+          }
+          return prev;
         } catch {
           return prev;
         }
@@ -298,6 +359,57 @@ export function useOnlineRoom(
     [isHost, db, code, uid, pubVersion]
   );
 
+  const requestTransfer = useCallback(
+    (targetId: string, mode: TransferMode) => {
+      if (isHost) {
+        setHostState((prev) => {
+          if (!prev || prev.phase !== 'playing') return prev;
+          try {
+            return requestCardTransfer(prev, uid, targetId, mode);
+          } catch {
+            return prev;
+          }
+        });
+      } else {
+        sendTransferRequest(db, code, uid, targetId, mode).catch(() => {});
+      }
+    },
+    [isHost, db, code, uid]
+  );
+
+  const respondTransfer = useCallback(
+    (accept: boolean) => {
+      if (isHost) {
+        setHostState((prev) => {
+          if (!prev || prev.phase !== 'playing' || !prev.pendingTransfer) return prev;
+          try {
+            return respondCardTransfer(prev, uid, accept);
+          } catch {
+            return prev;
+          }
+        });
+      } else {
+        const txId = view?.pendingTransfer?.id;
+        if (!txId) return;
+        sendTransferResponse(db, code, uid, txId, accept).catch(() => {});
+      }
+    },
+    [isHost, db, code, uid, view?.pendingTransfer?.id]
+  );
+
+  const cancelTransfer = useCallback(() => {
+    if (isHost) {
+      setHostState((prev) => {
+        if (!prev || !prev.pendingTransfer) return prev;
+        return cancelCardTransfer(prev, uid);
+      });
+    } else {
+      const txId = view?.pendingTransfer?.id;
+      if (!txId) return;
+      sendTransferCancel(db, code, uid, txId).catch(() => {});
+    }
+  }, [isHost, db, code, uid, view?.pendingTransfer?.id]);
+
   const updateBots = useCallback(
     (count: number) => {
       if (!isHost) return;
@@ -343,7 +455,7 @@ export function useOnlineRoom(
     const nextVer = versionRef.current + 1;
     versionRef.current = nextVer;
     const initial = await startGame(db, code, seats, nextVer);
-    lastPublishedSigRef.current = `${initial.gameId}:${initial.roundNumber}:${initial.tableCards.length}:${initial.phase}:${initial.currentTurnIndex}`;
+    lastPublishedSigRef.current = getPublishSignature(initial);
     setHostState(initial);
   }, [db, code, uid, isHost, meta, members]);
 
@@ -362,6 +474,9 @@ export function useOnlineRoom(
     hostOffline,
     closedByHost,
     playMyCard,
+    requestTransfer,
+    respondTransfer,
+    cancelTransfer,
     updateBots,
     startOrRestartGame,
     exitRoom,

@@ -214,6 +214,9 @@ function ActiveRoomView({
           ) : null
         }
         onPlayCard={room.playMyCard}
+        onRequestTransfer={room.requestTransfer}
+        onRespondTransfer={room.respondTransfer}
+        onCancelTransfer={room.cancelTransfer}
         onPlayAgain={() => {
           room.startOrRestartGame().catch(() => {});
         }}

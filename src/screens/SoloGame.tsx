@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GameTable } from '../components/GameTable';
-import { createInitialGameState, playCard } from '../engine/rules';
-import type { GameState, Player, RoundResolution } from '../engine/types';
+import {
+  cancelCardTransfer,
+  createInitialGameState,
+  playCard,
+  requestCardTransfer,
+  respondCardTransfer,
+} from '../engine/rules';
+import type { GameState, Player, RoundResolution, TransferMode } from '../engine/types';
 import { useGameDriver } from '../game/useGameDriver';
 
 interface SoloGameProps {
@@ -62,6 +68,35 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
     });
   }, []);
 
+  const handleRequestTransfer = useCallback((targetId: string, mode: TransferMode) => {
+    setState((prev) => {
+      if (!prev || prev.phase !== 'playing') return prev;
+      try {
+        return requestCardTransfer(prev, HUMAN_ID, targetId, mode);
+      } catch {
+        return prev;
+      }
+    });
+  }, []);
+
+  const handleRespondTransfer = useCallback((accept: boolean) => {
+    setState((prev) => {
+      if (!prev || prev.phase !== 'playing' || !prev.pendingTransfer) return prev;
+      try {
+        return respondCardTransfer(prev, HUMAN_ID, accept);
+      } catch {
+        return prev;
+      }
+    });
+  }, []);
+
+  const handleCancelTransfer = useCallback(() => {
+    setState((prev) => {
+      if (!prev || !prev.pendingTransfer) return prev;
+      return cancelCardTransfer(prev, HUMAN_ID);
+    });
+  }, []);
+
   const handlePlayAgain = useCallback(() => {
     setFastBotSpeed(false);
     setState(createInitialGameState({ playerName, totalPlayers }));
@@ -76,6 +111,9 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
       canRestart
       fastBotSpeed={fastBotSpeed}
       onPlayCard={handlePlayCard}
+      onRequestTransfer={handleRequestTransfer}
+      onRespondTransfer={handleRespondTransfer}
+      onCancelTransfer={handleCancelTransfer}
       onPlayAgain={handlePlayAgain}
       onToggleFastBot={() => setFastBotSpeed((v) => !v)}
       onExit={onExit}

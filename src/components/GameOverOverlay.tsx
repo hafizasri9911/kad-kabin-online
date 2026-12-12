@@ -56,7 +56,7 @@ export function GameOverOverlay({
             )}
           </div>
           <h2 className="text-2xl font-black text-white tracking-tight">
-            {meWon ? 'Tahniah, Anda Selamat!' : 'Alamak, Anda KABIN!'}
+            {meWon ? 'Tahniah, Anda Selamat!' : 'Alamak, Anda KALAH!'}
           </h2>
           <p className="text-xs text-emerald-100/80 mt-1">
             {kabinPlayer
@@ -70,7 +70,7 @@ export function GameOverOverlay({
               {state.roundNumber} Pusingan
             </span>
             <span className="px-2.5 py-1 rounded-full bg-rose-950/70 text-rose-200 border border-rose-400/20">
-              {state.totalCuts} Kali Potong
+              {state.totalCuts} Kali Kabin!!
             </span>
           </div>
         </div>
@@ -128,7 +128,7 @@ export function GameOverOverlay({
 
                 {isKabin ? (
                   <span className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black tracking-wide shrink-0">
-                    KABIN!
+                    KALAH!
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-800/80 text-emerald-200 text-[11px] font-bold shrink-0">

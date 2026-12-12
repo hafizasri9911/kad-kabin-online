@@ -5,6 +5,7 @@ import {
   getAuth,
   setPersistence,
   signInAnonymously,
+  signOut,
 } from 'firebase/auth';
 import {
   connectDatabaseEmulator,
@@ -46,13 +47,19 @@ export function getFirebase(): Promise<FirebaseContext> {
     }
 
     await setPersistence(auth, browserSessionPersistence);
+    await auth.authStateReady();
 
-    if (!auth.currentUser) {
-      const cred = await signInAnonymously(auth);
-      return { db, uid: cred.user.uid };
+    if (auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        return { db, uid: auth.currentUser.uid };
+      } catch {
+        await signOut(auth).catch(() => {});
+      }
     }
 
-    return { db, uid: auth.currentUser.uid };
+    const cred = await signInAnonymously(auth);
+    return { db, uid: cred.user.uid };
   })().catch((err) => {
     cachedPromise = null;
     throw err;

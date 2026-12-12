@@ -91,7 +91,7 @@ export function TableArena({
               {humanCanCut ? (
                 <>
                   <Flame className="w-3.5 h-3.5" />
-                  <span>Boleh POTONG!</span>
+                  <span>Boleh KABIN!!</span>
                 </>
               ) : (
                 <>
@@ -111,7 +111,7 @@ export function TableArena({
           )
         ) : roundNumber === 1 ? (
           <div className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-900/70 border border-emerald-400/25 text-[11px] font-bold text-emerald-200">
-            Pusingan 1 • Tiada Potong
+            Pusingan 1 • Tiada Kabin!!
           </div>
         ) : null}
       </div>
@@ -178,7 +178,7 @@ export function TableArena({
 
                       {play.isCut && (
                         <span className="absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-1.5 py-[1px] rounded-full bg-rose-600 text-white text-[9px] font-black tracking-wide shadow whitespace-nowrap">
-                          POTONG!
+                          KABIN!!
                         </span>
                       )}
 
@@ -223,7 +223,7 @@ export function TableArena({
                 <div className="px-4 py-2 rounded-2xl bg-rose-600/95 border border-rose-300 shadow-[0_10px_28px_rgba(225,29,72,0.5)] text-center">
                   <div className="flex items-center justify-center gap-1.5 text-white font-black text-sm tracking-wide">
                     <Flame className="w-4 h-4 fill-amber-300 text-amber-300" />
-                    <span>POTONG! • Kutip Semua Kad</span>
+                    <span>KABIN!! • Kutip Semua Kad</span>
                   </div>
                   <p className="text-[11px] font-bold text-rose-100 mt-0.5">
                     {playerMap.get(resolution.pickupPlayerId)?.name} kutip {resolution.pickupCount} kad &amp; mula pusingan seterusnya

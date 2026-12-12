@@ -161,8 +161,8 @@ export function MainMenu({
       </motion.div>
 
       <div className="text-center text-[11px] text-emerald-200/50 space-y-0.5">
-        <p>Versi Asal &ldquo;Potong&rdquo; • Boleh pasang ke skrin utama (PWA)</p>
-        <p>Pusingan 1 dimulakan oleh pemegang A♠ (tiada potong).</p>
+        <p>Versi &ldquo;Kabin!!&rdquo; • Boleh pasang ke skrin utama (PWA)</p>
+        <p>Pusingan 1 dimulakan oleh pemegang A♠ (tiada Kabin!!).</p>
       </div>
     </div>
   );

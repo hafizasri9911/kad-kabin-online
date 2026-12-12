@@ -10,7 +10,7 @@ import {
   type Database,
 } from 'firebase/database';
 import { createGameFromSeats } from '../engine/rules';
-import type { Card, GameState, SeatInfo } from '../engine/types';
+import type { Card, GameState, SeatInfo, TransferMode } from '../engine/types';
 import { toPublicState } from './serialize';
 
 export type RoomStatus = 'lobby' | 'playing' | 'closed';
@@ -230,7 +230,54 @@ export async function sendAction(
 ): Promise<void> {
   await push(ref(db, `rooms/${code}/actions`), {
     uid,
+    type: 'play',
     cardId,
+    ts: Date.now(),
+  });
+}
+
+export async function sendTransferRequest(
+  db: Database,
+  code: string,
+  uid: string,
+  targetId: string,
+  mode: TransferMode
+): Promise<void> {
+  await push(ref(db, `rooms/${code}/actions`), {
+    uid,
+    type: 'transfer_request',
+    targetId,
+    mode,
+    ts: Date.now(),
+  });
+}
+
+export async function sendTransferResponse(
+  db: Database,
+  code: string,
+  uid: string,
+  transferId: string,
+  accept: boolean
+): Promise<void> {
+  await push(ref(db, `rooms/${code}/actions`), {
+    uid,
+    type: 'transfer_response',
+    transferId,
+    accept,
+    ts: Date.now(),
+  });
+}
+
+export async function sendTransferCancel(
+  db: Database,
+  code: string,
+  uid: string,
+  transferId: string
+): Promise<void> {
+  await push(ref(db, `rooms/${code}/actions`), {
+    uid,
+    type: 'transfer_cancel',
+    transferId,
     ts: Date.now(),
   });
 }

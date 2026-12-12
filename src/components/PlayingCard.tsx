@@ -388,7 +388,7 @@ export function PlayingCard({
       {/* Cut badge when playable off-suit */}
       {isCut && !disabled && !selected && (
         <span className="absolute -top-1.5 right-1 z-20 px-1 py-[1px] rounded bg-rose-600 text-white text-[8px] font-bold tracking-wide shadow">
-          POTONG
+          KABIN!!
         </span>
       )}
     </button>

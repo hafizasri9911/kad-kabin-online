@@ -104,6 +104,22 @@ export function RoomLobby({
         <VoiceControls voice={voice} />
       </div>
 
+      {voice.otherVoicePeers > 0 && !voice.joined && (
+        <div className="w-full max-w-md mt-2.5 rounded-2xl bg-emerald-900/85 border border-emerald-300/40 px-3.5 py-2 flex items-center justify-between gap-2 shadow-lg">
+          <span className="text-xs font-bold text-emerald-50">
+            🔊 Kawan sedang buka Suara — Sertai untuk dengar &amp; bercakap
+          </span>
+          <button
+            type="button"
+            disabled={voice.joining}
+            onClick={() => voice.join().catch(() => {})}
+            className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            Sertai Suara
+          </button>
+        </div>
+      )}
+
       <div className="w-full max-w-md my-4 space-y-4">
         {/* Room Code & Share Card */}
         <div className="rounded-3xl bg-emerald-950/75 backdrop-blur-md border border-emerald-300/20 p-5 shadow-xl text-center space-y-3">

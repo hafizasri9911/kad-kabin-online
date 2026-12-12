@@ -24,12 +24,19 @@ interface VoiceParticipant {
 
 interface PeerRecord {
   pc: RTCPeerConnection;
+  peerJoinedAt: number | undefined;
   remoteDescSet: boolean;
+  makingOffer: boolean;
   iceQueue: RTCIceCandidateInit[];
   audioEl: HTMLAudioElement | null;
-  analyser: AnalyserNode | null;
-  sourceNode: MediaStreamAudioSourceNode | null;
   reconnectTimer: number | null;
+  fallbackOfferTimer: number | null;
+}
+
+export interface VoiceDiagnostics {
+  connectedPeers: number;
+  otherVoicePeers: number;
+  hasFailedPeer: boolean;
 }
 
 export class VoiceMesh {
@@ -38,6 +45,7 @@ export class VoiceMesh {
   private uid: string;
 
   private localStream: MediaStream | null = null;
+  private localMonitorStream: MediaStream | null = null;
   private audioCtx: AudioContext | null = null;
   private localAnalyser: AnalyserNode | null = null;
   private localSource: MediaStreamAudioSourceNode | null = null;
@@ -46,12 +54,16 @@ export class VoiceMesh {
   private participants: Record<string, VoiceParticipant> = {};
   private joined = false;
   private muted = false;
+  private noMic = false;
 
+  private signalChain: Promise<void> = Promise.resolve();
   private unsubSignals: (() => void) | null = null;
   private speakingInterval: number | null = null;
+  private unlockListenerAttached = false;
 
   private onSpeakingChange: (ids: Set<string>) => void;
   private onNeedsTapChange: (needsTap: boolean) => void;
+  private onDiagnosticsChange: (diag: VoiceDiagnostics) => void;
   private onError: (msg: string | null) => void;
 
   constructor(
@@ -61,6 +73,7 @@ export class VoiceMesh {
     callbacks: {
       onSpeakingChange: (ids: Set<string>) => void;
       onNeedsTapChange: (needsTap: boolean) => void;
+      onDiagnosticsChange: (diag: VoiceDiagnostics) => void;
       onError: (msg: string | null) => void;
     }
   ) {
@@ -69,118 +82,182 @@ export class VoiceMesh {
     this.uid = uid;
     this.onSpeakingChange = callbacks.onSpeakingChange;
     this.onNeedsTapChange = callbacks.onNeedsTapChange;
+    this.onDiagnosticsChange = callbacks.onDiagnosticsChange;
     this.onError = callbacks.onError;
   }
 
-  async join(): Promise<void> {
-    if (this.joined) return;
+  async join(): Promise<{ noMic: boolean }> {
+    if (this.joined) return { noMic: this.noMic };
     this.onError(null);
 
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      !navigator.mediaDevices.getUserMedia ||
-      typeof RTCPeerConnection === 'undefined'
-    ) {
+    if (typeof window === 'undefined' || typeof RTCPeerConnection === 'undefined') {
       const msg = 'Pelayar tidak menyokong sembang suara';
       this.onError(msg);
       throw new Error(msg);
     }
 
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-    } catch {
-      const msg = 'Mikrofon tidak dibenarkan';
-      this.onError(msg);
-      throw new Error(msg);
+    let stream: MediaStream | null = null;
+    let noMic = false;
+
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        noMic = true;
+      }
+    } else {
+      noMic = true;
     }
 
     this.localStream = stream;
-    this.muted = false;
+    this.noMic = noMic;
+    this.muted = noMic;
     this.joined = true;
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtx) {
-      this.audioCtx = new AudioCtx();
-      if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
-      }
-      try {
-        this.localAnalyser = this.audioCtx.createAnalyser();
-        this.localAnalyser.fftSize = 256;
-        this.localSource = this.audioCtx.createMediaStreamSource(stream);
-        this.localSource.connect(this.localAnalyser);
-      } catch {
-        // Ignore analyser error
+    if (noMic) {
+      this.onError('Mod dengar sahaja (tiada mikrofon)');
+    }
+
+    // Clone local stream for speaking analyser so outgoing WebRTC track is untouched
+    if (stream) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          this.audioCtx = new AudioCtx();
+          if (this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume().catch(() => {});
+          }
+          this.localMonitorStream = stream.clone();
+          this.localAnalyser = this.audioCtx.createAnalyser();
+          this.localAnalyser.fftSize = 256;
+          this.localSource = this.audioCtx.createMediaStreamSource(this.localMonitorStream);
+          this.localSource.connect(this.localAnalyser);
+        } catch {
+          // Ignore analyser errors
+        }
       }
     }
 
-    // Clear stale signals in my inbox before announcing participation
+    // Clear stale signals and attach signal listener BEFORE announcing ourselves
     const myInboxRef = ref(this.db, `rooms/${this.code}/voice/signals/${this.uid}`);
     await remove(myInboxRef).catch(() => {});
 
-    const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
-    await onDisconnect(myPartRef).remove().catch(() => {});
-    await set(myPartRef, { muted: false, joinedAt: Date.now() });
-
+    this.signalChain = Promise.resolve();
     this.unsubSignals = onChildAdded(myInboxRef, (snap) => {
       const val = snap.val() as SignalMessage | null;
       remove(snap.ref).catch(() => {});
       if (val && val.from && val.from !== this.uid) {
-        this.handleSignal(val).catch(() => {});
+        this.signalChain = this.signalChain
+          .then(() => this.handleSignal(val))
+          .catch(() => {});
       }
     });
 
+    const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
+    await onDisconnect(myPartRef).remove().catch(() => {});
+    await set(myPartRef, { muted: this.muted, joinedAt: Date.now() });
+
     this.speakingInterval = window.setInterval(() => this.sampleSpeaking(), 200);
     this.syncParticipants(this.participants);
+
+    return { noMic };
   }
 
   syncParticipants(nextParticipants: Record<string, VoiceParticipant>): void {
     this.participants = nextParticipants;
-    if (!this.joined) return;
+    if (!this.joined) {
+      this.emitDiagnostics();
+      return;
+    }
 
     const activeIds = new Set(Object.keys(nextParticipants).filter((id) => id !== this.uid));
 
-    // Remove departed peers
-    for (const peerUid of this.peers.keys()) {
-      if (!activeIds.has(peerUid)) {
+    // Close departed peers OR peers whose joinedAt changed (rejoined/refreshed)
+    for (const [peerUid, record] of this.peers.entries()) {
+      const info = nextParticipants[peerUid];
+      if (!activeIds.has(peerUid) || info?.joinedAt !== record.peerJoinedAt) {
         this.closePeer(peerUid);
       }
     }
 
-    // Connect to new peers (only smaller uid creates offer)
+    // Connect to new peers (smaller uid creates offer immediately; larger uid sets 4s fallback)
     for (const peerUid of activeIds) {
-      if (!this.peers.has(peerUid) && this.uid < peerUid) {
-        this.createOfferForPeer(peerUid).catch(() => {});
+      if (!this.peers.has(peerUid)) {
+        const peerJoinedAt = nextParticipants[peerUid]?.joinedAt;
+        if (this.uid < peerUid) {
+          this.createOfferForPeer(peerUid, peerJoinedAt).catch(() => {});
+        } else {
+          const record = this.createPeerConnection(peerUid, peerJoinedAt);
+          record.fallbackOfferTimer = window.setTimeout(() => {
+            if (!this.joined || !this.participants[peerUid]) return;
+            const cur = this.peers.get(peerUid);
+            if (cur && !cur.remoteDescSet && !cur.makingOffer) {
+              this.createOfferForPeer(peerUid, peerJoinedAt).catch(() => {});
+            }
+          }, 4000);
+        }
       }
     }
+
+    this.emitDiagnostics();
   }
 
-  private createPeerConnection(peerUid: string): PeerRecord {
-    const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+  private emitDiagnostics(): void {
+    const otherIds = Object.keys(this.participants).filter((id) => id !== this.uid);
+    let connectedPeers = 0;
+    let hasFailedPeer = false;
+
+    for (const peerUid of otherIds) {
+      const rec = this.peers.get(peerUid);
+      if (!rec) continue;
+      const cs = rec.pc.connectionState;
+      const ics = rec.pc.iceConnectionState;
+      if (cs === 'connected' || ics === 'connected' || ics === 'completed') {
+        connectedPeers += 1;
+      } else if (cs === 'failed' || ics === 'failed') {
+        hasFailedPeer = true;
+      }
+    }
+
+    this.onDiagnosticsChange({
+      connectedPeers,
+      otherVoicePeers: otherIds.length,
+      hasFailedPeer,
+    });
+  }
+
+  private createPeerConnection(peerUid: string, peerJoinedAt: number | undefined): PeerRecord {
+    const pc = new RTCPeerConnection({
+      iceServers: getIceServers(),
+      iceCandidatePoolSize: 4,
+    });
+
     const record: PeerRecord = {
       pc,
+      peerJoinedAt,
       remoteDescSet: false,
+      makingOffer: false,
       iceQueue: [],
       audioEl: null,
-      analyser: null,
-      sourceNode: null,
       reconnectTimer: null,
+      fallbackOfferTimer: null,
     };
 
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         pc.addTrack(track, this.localStream);
       }
+    } else {
+      // Listen-only peer still needs an audio recvonly transceiver so SDP negotiates incoming audio
+      pc.addTransceiver('audio', { direction: 'recvonly' });
     }
 
     pc.onicecandidate = (event) => {
@@ -195,32 +272,50 @@ export class VoiceMesh {
 
     pc.ontrack = (event) => {
       const stream = event.streams[0] ?? new MediaStream([event.track]);
-      this.attachRemoteAudio(peerUid, record, stream);
+      this.attachRemoteAudio(record, stream);
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' && this.joined && this.uid < peerUid) {
+    const handleStateChange = () => {
+      this.emitDiagnostics();
+      if (
+        (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') &&
+        this.joined &&
+        this.uid < peerUid
+      ) {
         if (record.reconnectTimer !== null) {
           window.clearTimeout(record.reconnectTimer);
         }
         record.reconnectTimer = window.setTimeout(() => {
           if (!this.joined || !this.participants[peerUid]) return;
+          const latestJoinedAt = this.participants[peerUid]?.joinedAt;
           this.closePeer(peerUid);
-          this.createOfferForPeer(peerUid).catch(() => {});
+          this.createOfferForPeer(peerUid, latestJoinedAt).catch(() => {});
         }, 2000);
       }
     };
+
+    pc.onconnectionstatechange = handleStateChange;
+    pc.oniceconnectionstatechange = handleStateChange;
 
     this.peers.set(peerUid, record);
     return record;
   }
 
-  private attachRemoteAudio(peerUid: string, record: PeerRecord, stream: MediaStream): void {
+  private attachRemoteAudio(record: PeerRecord, stream: MediaStream): void {
+    // IMPORTANT: Never attach createMediaStreamSource() to remote stream;
+    // keep remote <audio> off-screen without display:none so Chromium/Safari play it reliably.
     if (!record.audioEl) {
       const audio = document.createElement('audio');
       audio.autoplay = true;
+      audio.muted = false;
+      audio.volume = 1.0;
       audio.setAttribute('playsinline', 'true');
-      audio.style.display = 'none';
+      audio.style.position = 'fixed';
+      audio.style.width = '1px';
+      audio.style.height = '1px';
+      audio.style.opacity = '0';
+      audio.style.pointerEvents = 'none';
+      audio.style.left = '-9999px';
       document.body.appendChild(audio);
       record.audioEl = audio;
     }
@@ -228,46 +323,68 @@ export class VoiceMesh {
     record.audioEl.srcObject = stream;
     record.audioEl.play().catch(() => {
       this.onNeedsTapChange(true);
+      this.attachAutoUnlockListener();
     });
-
-    if (this.audioCtx && !record.analyser) {
-      try {
-        const analyser = this.audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        const src = this.audioCtx.createMediaStreamSource(stream);
-        src.connect(analyser);
-        record.analyser = analyser;
-        record.sourceNode = src;
-      } catch {
-        // Ignore remote analyser failure
-      }
-    }
-
-    // Touch peerUid so unused param check never trips
-    void peerUid;
   }
 
-  private async createOfferForPeer(peerUid: string): Promise<void> {
+  private attachAutoUnlockListener(): void {
+    if (this.unlockListenerAttached || typeof window === 'undefined') return;
+    this.unlockListenerAttached = true;
+
+    const unlock = () => {
+      this.unlockListenerAttached = false;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      this.resumeAudio().catch(() => {});
+    };
+
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('touchstart', unlock, { once: true });
+  }
+
+  private async createOfferForPeer(
+    peerUid: string,
+    peerJoinedAt: number | undefined
+  ): Promise<void> {
     this.closePeer(peerUid);
-    const record = this.createPeerConnection(peerUid);
-    const offer = await record.pc.createOffer();
-    await record.pc.setLocalDescription(offer);
-    await this.sendSignal(peerUid, {
-      from: this.uid,
-      type: 'offer',
-      payload: JSON.stringify(offer),
-    });
+    const record = this.createPeerConnection(peerUid, peerJoinedAt);
+    record.makingOffer = true;
+    try {
+      const offer = await record.pc.createOffer();
+      if (!this.joined || this.peers.get(peerUid) !== record) return;
+      await record.pc.setLocalDescription(offer);
+      await this.sendSignal(peerUid, {
+        from: this.uid,
+        type: 'offer',
+        payload: JSON.stringify(offer),
+      });
+    } finally {
+      record.makingOffer = false;
+    }
   }
 
   private async handleSignal(msg: SignalMessage): Promise<void> {
     if (!this.joined) return;
     const peerUid = msg.from;
+    const peerJoinedAt = this.participants[peerUid]?.joinedAt;
 
     if (msg.type === 'offer') {
-      if (this.peers.has(peerUid)) {
+      const existing = this.peers.get(peerUid);
+      const polite = this.uid > peerUid;
+      const offerCollision = Boolean(
+        existing && (existing.makingOffer || existing.pc.signalingState !== 'stable')
+      );
+
+      if (offerCollision && !polite) {
+        // Impolite peer ignores colliding offer
+        return;
+      }
+
+      if (existing) {
         this.closePeer(peerUid);
       }
-      const record = this.createPeerConnection(peerUid);
+
+      const record = this.createPeerConnection(peerUid, peerJoinedAt);
       const desc = JSON.parse(msg.payload) as RTCSessionDescriptionInit;
       await record.pc.setRemoteDescription(new RTCSessionDescription(desc));
       record.remoteDescSet = true;
@@ -287,6 +404,7 @@ export class VoiceMesh {
     if (!record) return;
 
     if (msg.type === 'answer') {
+      if (record.pc.signalingState !== 'have-local-offer') return;
       const desc = JSON.parse(msg.payload) as RTCSessionDescriptionInit;
       await record.pc.setRemoteDescription(new RTCSessionDescription(desc));
       record.remoteDescSet = true;
@@ -319,25 +437,28 @@ export class VoiceMesh {
     const speaking = new Set<string>();
     const buf = new Uint8Array(128);
 
-    const calcRms = (analyser: AnalyserNode | null): number => {
-      if (!analyser) return 0;
-      analyser.getByteTimeDomainData(buf);
+    if (!this.muted && this.localAnalyser) {
+      this.localAnalyser.getByteTimeDomainData(buf);
       let sum = 0;
       for (let i = 0; i < buf.length; i++) {
         const v = (buf[i] - 128) / 128;
         sum += v * v;
       }
-      return Math.sqrt(sum / buf.length);
-    };
-
-    if (!this.muted && calcRms(this.localAnalyser) > 0.035) {
-      speaking.add(this.uid);
+      if (Math.sqrt(sum / buf.length) > 0.03) {
+        speaking.add(this.uid);
+      }
     }
 
+    // Native WebRTC receiver audioLevel avoids attaching Web Audio to remote streams
     for (const [peerUid, record] of this.peers.entries()) {
-      const partMuted = this.participants[peerUid]?.muted;
-      if (!partMuted && calcRms(record.analyser) > 0.035) {
-        speaking.add(peerUid);
+      if (this.participants[peerUid]?.muted) continue;
+      for (const receiver of record.pc.getReceivers()) {
+        if (receiver.track?.kind !== 'audio') continue;
+        const sources = receiver.getSynchronizationSources?.() ?? [];
+        if (sources.some((s) => (s.audioLevel ?? 0) > 0.02)) {
+          speaking.add(peerUid);
+          break;
+        }
       }
     }
 
@@ -345,6 +466,7 @@ export class VoiceMesh {
   }
 
   async setMuted(nextMuted: boolean): Promise<void> {
+    if (this.noMic) return;
     this.muted = nextMuted;
     if (this.localStream) {
       for (const track of this.localStream.getAudioTracks()) {
@@ -382,10 +504,8 @@ export class VoiceMesh {
     if (record.reconnectTimer !== null) {
       window.clearTimeout(record.reconnectTimer);
     }
-    try {
-      record.sourceNode?.disconnect();
-    } catch {
-      // ignore
+    if (record.fallbackOfferTimer !== null) {
+      window.clearTimeout(record.fallbackOfferTimer);
     }
     try {
       record.pc.close();
@@ -401,6 +521,7 @@ export class VoiceMesh {
 
   async leave(): Promise<void> {
     this.joined = false;
+    this.noMic = false;
     if (this.speakingInterval !== null) {
       window.clearInterval(this.speakingInterval);
       this.speakingInterval = null;
@@ -422,6 +543,13 @@ export class VoiceMesh {
     this.localSource = null;
     this.localAnalyser = null;
 
+    if (this.localMonitorStream) {
+      for (const track of this.localMonitorStream.getTracks()) {
+        track.stop();
+      }
+      this.localMonitorStream = null;
+    }
+
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         track.stop();
@@ -440,6 +568,7 @@ export class VoiceMesh {
 
     this.onNeedsTapChange(false);
     this.onSpeakingChange(new Set());
+    this.emitDiagnostics();
   }
 }
 
@@ -447,10 +576,15 @@ export interface VoiceChatState {
   joined: boolean;
   joining: boolean;
   muted: boolean;
+  noMic: boolean;
   needsTap: boolean;
   error: string | null;
   voiceIds: Set<string>;
   speakingIds: Set<string>;
+  isSelfSpeaking: boolean;
+  connectedPeers: number;
+  otherVoicePeers: number;
+  hasFailedPeer: boolean;
   join: () => Promise<void>;
   leave: () => Promise<void>;
   toggleMute: () => Promise<void>;
@@ -462,10 +596,16 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
   const [joined, setJoined] = useState(false);
   const [joining, setJoining] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [noMic, setNoMic] = useState(false);
   const [needsTap, setNeedsTap] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voiceIds, setVoiceIds] = useState<Set<string>>(() => new Set());
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(() => new Set());
+  const [diag, setDiag] = useState<VoiceDiagnostics>({
+    connectedPeers: 0,
+    otherVoicePeers: 0,
+    hasFailedPeer: false,
+  });
 
   const meshRef = useRef<VoiceMesh | null>(null);
 
@@ -474,12 +614,15 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
       setVoiceIds(new Set());
       setSpeakingIds(new Set());
       setJoined(false);
+      setNoMic(false);
+      setDiag({ connectedPeers: 0, otherVoicePeers: 0, hasFailedPeer: false });
       return;
     }
 
     const mesh = new VoiceMesh(db, code, uid, {
       onSpeakingChange: setSpeakingIds,
       onNeedsTapChange: setNeedsTap,
+      onDiagnosticsChange: setDiag,
       onError: setError,
     });
     meshRef.current = mesh;
@@ -497,6 +640,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
       meshRef.current = null;
       setJoined(false);
       setMuted(false);
+      setNoMic(false);
     };
   }, [db, code, uid]);
 
@@ -505,9 +649,10 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     setJoining(true);
     setError(null);
     try {
-      await meshRef.current.join();
+      const res = await meshRef.current.join();
       setJoined(true);
-      setMuted(false);
+      setNoMic(res.noMic);
+      setMuted(res.noMic);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyertai sembang suara';
       setError(msg);
@@ -521,14 +666,15 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     await meshRef.current.leave();
     setJoined(false);
     setMuted(false);
+    setNoMic(false);
   }, []);
 
   const toggleMute = useCallback(async () => {
-    if (!meshRef.current || !joined) return;
+    if (!meshRef.current || !joined || noMic) return;
     const next = !muted;
     setMuted(next);
     await meshRef.current.setMuted(next);
-  }, [joined, muted]);
+  }, [joined, muted, noMic]);
 
   const resumeAudio = useCallback(async () => {
     if (!meshRef.current) return;
@@ -537,14 +683,21 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
 
   const clearError = useCallback(() => setError(null), []);
 
+  const isSelfSpeaking = Boolean(uid && speakingIds.has(uid));
+
   return {
     joined,
     joining,
     muted,
+    noMic,
     needsTap,
     error,
     voiceIds,
     speakingIds,
+    isSelfSpeaking,
+    connectedPeers: diag.connectedPeers,
+    otherVoicePeers: diag.otherVoicePeers,
+    hasFailedPeer: diag.hasFailedPeer,
     join,
     leave,
     toggleMute,

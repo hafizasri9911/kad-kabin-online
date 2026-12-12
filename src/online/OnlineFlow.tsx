@@ -207,9 +207,28 @@ function ActiveRoomView({
         voiceIds={voice.voiceIds}
         topBarExtra={<VoiceControls voice={voice} compact />}
         banner={
-          room.hostOffline ? (
-            <div className="w-full shrink-0 bg-amber-500/90 text-slate-950 text-[11px] font-black text-center py-1 px-3">
-              Host terputus sambungan — menunggu...
+          room.hostOffline || (voice.otherVoicePeers > 0 && !voice.joined) ? (
+            <div className="w-full shrink-0 flex flex-col">
+              {room.hostOffline && (
+                <div className="w-full bg-amber-500/90 text-slate-950 text-[11px] font-black text-center py-1 px-3">
+                  Host terputus sambungan — menunggu...
+                </div>
+              )}
+              {voice.otherVoicePeers > 0 && !voice.joined && (
+                <div className="w-full bg-emerald-900/90 border-b border-emerald-300/30 text-emerald-50 text-[11px] font-bold px-3 py-1.5 flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    🔊 Kawan sedang buka Suara — Sertai untuk dengar &amp; bercakap
+                  </span>
+                  <button
+                    type="button"
+                    disabled={voice.joining}
+                    onClick={() => voice.join().catch(() => {})}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    Sertai Suara
+                  </button>
+                </div>
+              )}
             </div>
           ) : null
         }

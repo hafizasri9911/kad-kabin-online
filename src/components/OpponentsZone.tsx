@@ -78,7 +78,7 @@ export function OpponentsZone({
             resolution?.type === 'cut' &&
             resolution.pickupPlayerId === opp.id;
 
-          const fanCount = Math.min(opp.hand.length, 4);
+          const fanCount = Math.min(opp.hand.length, compactMode ? 3 : 4);
           const angles = FAN_ROTATIONS[fanCount] ?? [];
 
           return (
@@ -151,22 +151,32 @@ export function OpponentsZone({
                     <span>KABIN</span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 mt-0.5">
+                  <div className="flex items-center gap-1 mt-0.5">
                     {fanCount > 0 && (
-                      <div className="hidden xs:flex items-center -space-x-2 pl-0.5">
+                      <div
+                        className={[
+                          'flex items-center pl-0.5 shrink-0',
+                          compactMode ? '-space-x-2' : '-space-x-2',
+                        ].join(' ')}
+                      >
                         {angles.map((deg, idx) => (
                           <div
                             key={idx}
                             style={{ transform: `rotate(${deg}deg)` }}
                             className="origin-bottom"
                           >
-                            <CardBack className="w-3.5 h-5 rounded-[3px]" />
+                            <CardBack
+                              className={
+                                compactMode
+                                  ? 'w-2.5 h-3.5 rounded-[2px]'
+                                  : 'w-3.5 h-5 rounded-[3px]'
+                              }
+                            />
                           </div>
                         ))}
                       </div>
                     )}
                     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-emerald-900/90 border border-emerald-300/20 text-[10px] font-extrabold text-amber-200">
-                      <span className="inline-block w-1.5 h-2 rounded-[1px] bg-amber-300/90" />
                       {opp.hand.length}
                     </span>
                     {isTurn && (

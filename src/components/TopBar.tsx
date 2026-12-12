@@ -77,7 +77,12 @@ export function TopBar({
           </div>
 
           {discardedCount > 0 && (
-            <span className="hidden min-[480px]:inline-flex text-[10px] font-semibold text-emerald-200/70 bg-emerald-900/40 px-2 py-1 rounded-lg border border-emerald-400/10 whitespace-nowrap">
+            <span
+              className={[
+                'text-[10px] font-semibold text-emerald-200/70 bg-emerald-900/40 px-2 py-1 rounded-lg border border-emerald-400/10 whitespace-nowrap',
+                topBarExtra ? 'hidden lg:inline-flex' : 'hidden min-[480px]:inline-flex',
+              ].join(' ')}
+            >
               Buang: {discardedCount}
             </span>
           )}

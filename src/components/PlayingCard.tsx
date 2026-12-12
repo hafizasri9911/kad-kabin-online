@@ -1,6 +1,31 @@
+import { useEffect, useState } from 'react';
 import { Crown, Gem, Sword } from 'lucide-react';
-import { isRedSuit, RANK_LABEL, SUIT_SYMBOL } from '../engine/deck';
+import {
+  createDeck,
+  getCardImageUrl,
+  isRedSuit,
+  RANK_LABEL,
+  SUIT_LABEL_MS,
+  SUIT_SYMBOL,
+} from '../engine/deck';
 import type { Card, Rank } from '../engine/types';
+
+const loadedCardUrls = new Set<string>();
+let preloadedAll = false;
+
+export function preloadCardImages(): void {
+  if (preloadedAll || typeof window === 'undefined') return;
+  preloadedAll = true;
+  for (const card of createDeck()) {
+    const url = getCardImageUrl(card);
+    if (loadedCardUrls.has(url)) continue;
+    const img = new Image();
+    img.onload = () => {
+      loadedCardUrls.add(url);
+    };
+    img.src = url;
+  }
+}
 
 interface PlayingCardProps {
   card: Card;
@@ -204,7 +229,21 @@ export function PlayingCard({
   const red = isRedSuit(card.suit);
   const rankStr = RANK_LABEL[card.rank];
   const suitStr = SUIT_SYMBOL[card.suit];
+  const suitLabel = SUIT_LABEL_MS[card.suit];
   const typo = INDEX_TEXT[size];
+
+  const isRealCard = !card.id.startsWith('hidden-');
+  const imageUrl = isRealCard ? getCardImageUrl(card) : '';
+  const [imgLoaded, setImgLoaded] = useState(() => Boolean(imageUrl && loadedCardUrls.has(imageUrl)));
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgLoaded(Boolean(imageUrl && loadedCardUrls.has(imageUrl)));
+    setImgFailed(false);
+  }, [imageUrl]);
+
+  const showRemoteImage = isRealCard && !imgFailed;
+  const showVectorFallback = !showRemoteImage || !imgLoaded;
 
   const colorClass = red ? 'text-rose-600' : 'text-slate-900';
 
@@ -234,7 +273,7 @@ export function PlayingCard({
       type="button"
       disabled={disabled || !onClick}
       onClick={onClick}
-      aria-label={`${rankStr} ${card.suit}`}
+      aria-label={`${rankStr} ${suitLabel}`}
       style={{
         background: 'linear-gradient(160deg, #ffffff 0%, #f7f3ea 100%)',
       }}
@@ -246,80 +285,105 @@ export function PlayingCard({
         className,
       ].join(' ')}
     >
-      {/* Subtle paper inner border */}
-      <span className="pointer-events-none absolute inset-[2px] rounded-[inherit] border border-stone-900/5" />
-
-      {/* Top-left crisp stacked corner index */}
-      <div className={`relative z-10 flex flex-col items-center w-fit pl-1 pt-0.5 ${colorClass}`}>
-        <span className={`font-extrabold tracking-tighter ${typo.rank}`}>{rankStr}</span>
-        <span className={`${typo.suit} mt-[1px]`}>{suitStr}</span>
-      </div>
-
-      {/* Center Card Artwork */}
-      {isCourt ? (
-        <CourtCenter rank={card.rank} suitStr={suitStr} red={red} size={size} />
-      ) : card.rank === 14 ? (
-        <div
-          className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center ${colorClass}`}
-        >
-          {isAceOfSpades ? (
-            <div className="flex flex-col items-center justify-center">
-              <div
-                className={[
-                  'rounded-full border border-amber-500/50 bg-amber-50/60 flex items-center justify-center shadow-inner',
-                  size === 'xs'
-                    ? 'w-7 h-7'
-                    : size === 'sm'
-                      ? 'w-9 h-9'
-                      : 'w-11 h-11',
-                ].join(' ')}
-              >
-                <span className={`${typo.ace} leading-none`}>{suitStr}</span>
-              </div>
-              {size !== 'xs' && (
-                <span className="mt-0.5 text-[6px] font-black tracking-[0.18em] text-amber-700/80 uppercase">
-                  KABIN
-                </span>
-              )}
-            </div>
-          ) : (
-            <span className={`${typo.ace} drop-shadow-[0_1px_1px_rgba(0,0,0,0.06)]`}>
-              {suitStr}
-            </span>
-          )}
-        </div>
-      ) : size === 'xs' || !pips ? (
-        <div
-          className={`pointer-events-none absolute inset-0 flex items-center justify-center ${colorClass} opacity-90`}
-        >
-          <span className={`${typo.ace}`}>{suitStr}</span>
-        </div>
-      ) : (
-        <div className="pointer-events-none absolute inset-y-[10%] inset-x-[18%]">
-          {pips.map(([x, y], i) => (
-            <span
-              key={i}
-              style={{ left: `${x}%`, top: `${y}%` }}
-              className={[
-                'absolute -translate-x-1/2 -translate-y-1/2 select-none',
-                typo.pip,
-                colorClass,
-                y > 50 ? 'rotate-180' : '',
-              ].join(' ')}
-            >
-              {suitStr}
-            </span>
-          ))}
+      {/* Deck of Cards API front image inside clipped inner box */}
+      {showRemoteImage && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] bg-white">
+          <img
+            src={imageUrl}
+            alt={`${rankStr} ${suitLabel}`}
+            draggable={false}
+            onLoad={() => {
+              loadedCardUrls.add(imageUrl);
+              setImgLoaded(true);
+            }}
+            onError={() => setImgFailed(true)}
+            className={[
+              'w-full h-full object-fill select-none transition-opacity duration-150',
+              imgLoaded ? 'opacity-100' : 'opacity-0',
+            ].join(' ')}
+          />
         </div>
       )}
 
-      {/* Bottom-right mirrored corner index */}
-      <div
-        className={`relative z-10 flex flex-col items-center self-end pr-1 pb-0.5 rotate-180 w-fit ${colorClass}`}
-      >
-        <span className={`font-extrabold tracking-tighter ${typo.rank}`}>{rankStr}</span>
-        <span className={`${typo.suit} mt-[1px]`}>{suitStr}</span>
-      </div>
+      {/* Fallback vector face while loading or if offline */}
+      {showVectorFallback && (
+        <>
+          {/* Subtle paper inner border */}
+          <span className="pointer-events-none absolute inset-[2px] rounded-[inherit] border border-stone-900/5" />
+
+          {/* Top-left crisp stacked corner index */}
+          <div className={`relative z-10 flex flex-col items-center w-fit pl-1 pt-0.5 ${colorClass}`}>
+            <span className={`font-extrabold tracking-tighter ${typo.rank}`}>{rankStr}</span>
+            <span className={`${typo.suit} mt-[1px]`}>{suitStr}</span>
+          </div>
+
+          {/* Center Card Artwork */}
+          {isCourt ? (
+            <CourtCenter rank={card.rank} suitStr={suitStr} red={red} size={size} />
+          ) : card.rank === 14 ? (
+            <div
+              className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center ${colorClass}`}
+            >
+              {isAceOfSpades ? (
+                <div className="flex flex-col items-center justify-center">
+                  <div
+                    className={[
+                      'rounded-full border border-amber-500/50 bg-amber-50/60 flex items-center justify-center shadow-inner',
+                      size === 'xs'
+                        ? 'w-7 h-7'
+                        : size === 'sm'
+                          ? 'w-9 h-9'
+                          : 'w-11 h-11',
+                    ].join(' ')}
+                  >
+                    <span className={`${typo.ace} leading-none`}>{suitStr}</span>
+                  </div>
+                  {size !== 'xs' && (
+                    <span className="mt-0.5 text-[6px] font-black tracking-[0.18em] text-amber-700/80 uppercase">
+                      KABIN
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className={`${typo.ace} drop-shadow-[0_1px_1px_rgba(0,0,0,0.06)]`}>
+                  {suitStr}
+                </span>
+              )}
+            </div>
+          ) : size === 'xs' || !pips ? (
+            <div
+              className={`pointer-events-none absolute inset-0 flex items-center justify-center ${colorClass} opacity-90`}
+            >
+              <span className={`${typo.ace}`}>{suitStr}</span>
+            </div>
+          ) : (
+            <div className="pointer-events-none absolute inset-y-[10%] inset-x-[18%]">
+              {pips.map(([x, y], i) => (
+                <span
+                  key={i}
+                  style={{ left: `${x}%`, top: `${y}%` }}
+                  className={[
+                    'absolute -translate-x-1/2 -translate-y-1/2 select-none',
+                    typo.pip,
+                    colorClass,
+                    y > 50 ? 'rotate-180' : '',
+                  ].join(' ')}
+                >
+                  {suitStr}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Bottom-right mirrored corner index */}
+          <div
+            className={`relative z-10 flex flex-col items-center self-end pr-1 pb-0.5 rotate-180 w-fit ${colorClass}`}
+          >
+            <span className={`font-extrabold tracking-tighter ${typo.rank}`}>{rankStr}</span>
+            <span className={`${typo.suit} mt-[1px]`}>{suitStr}</span>
+          </div>
+        </>
+      )}
 
       {/* Cut badge when playable off-suit */}
       {isCut && !disabled && !selected && (

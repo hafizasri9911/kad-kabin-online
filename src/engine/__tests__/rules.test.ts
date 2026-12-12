@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDeck } from '../deck';
+import { createDeck, getCardImageUrl, SUIT_LABEL_MS } from '../deck';
 import {
   ACE_OF_SPADES_ID,
   createInitialGameState,
@@ -34,6 +34,35 @@ describe('Deck & Dealing', () => {
       expect(player.hand.length).toBeGreaterThanOrEqual(minSize);
       expect(player.hand.length).toBeLessThanOrEqual(maxSize);
     }
+  });
+
+  it('uses Malaysian suit labels Spade, Heart, Sakk, Diamond and generates 52 unique Deck of Cards API URLs', () => {
+    expect(SUIT_LABEL_MS).toEqual({
+      spades: 'Spade',
+      hearts: 'Heart',
+      clubs: 'Sakk',
+      diamonds: 'Diamond',
+    });
+
+    const deck = createDeck();
+    const urls = deck.map(getCardImageUrl);
+    expect(urls).toHaveLength(52);
+    expect(new Set(urls).size).toBe(52);
+    expect(getCardImageUrl({ suit: 'spades', rank: 14 })).toBe(
+      'https://deckofcardsapi.com/static/img/AS.png'
+    );
+    expect(getCardImageUrl({ suit: 'spades', rank: 10 })).toBe(
+      'https://deckofcardsapi.com/static/img/0S.png'
+    );
+    expect(getCardImageUrl({ suit: 'clubs', rank: 10 })).toBe(
+      'https://deckofcardsapi.com/static/img/0C.png'
+    );
+    expect(getCardImageUrl({ suit: 'hearts', rank: 13 })).toBe(
+      'https://deckofcardsapi.com/static/img/KH.png'
+    );
+    expect(getCardImageUrl({ suit: 'diamonds', rank: 2 })).toBe(
+      'https://deckofcardsapi.com/static/img/2D.png'
+    );
   });
 });
 

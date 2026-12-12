@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { preloadCardImages } from './components/PlayingCard';
 import { RulesModal } from './components/RulesModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MainMenu } from './screens/MainMenu';
@@ -34,6 +35,10 @@ export function App() {
   const [totalPlayers, setTotalPlayers] = useState<number>(4);
   const [showRules, setShowRules] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+
+  useEffect(() => {
+    preloadCardImages();
+  }, []);
 
   const handleNameChange = (name: string) => {
     setPlayerName(name);

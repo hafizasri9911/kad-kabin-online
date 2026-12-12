@@ -49,7 +49,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   1. Dek &amp; Susunan Nilai Kad
                 </h3>
                 <p>
-                  Menggunakan 52 kad standard (tanpa Joker) yang diagihkan habis kepada 3–8 pemain. Nilai kad dari tertinggi ke terendah:
+                  Menggunakan 52 kad standard (tanpa Joker) yang diagihkan habis kepada 3–8 pemain. Empat jenis bunga: <span className="font-bold text-white">Spade (♠)</span>, <span className="font-bold text-white">Heart (♥)</span>, <span className="font-bold text-white">Sakk (♣)</span>, dan <span className="font-bold text-white">Diamond (♦)</span>. Nilai kad dari tertinggi ke terendah:
                 </p>
                 <p className="mt-1 font-bold text-white text-xs bg-emerald-900/60 px-3 py-1.5 rounded-lg border border-emerald-400/15">
                   A &gt; K &gt; Q &gt; J &gt; 10 &gt; 9 &gt; 8 &gt; 7 &gt; 6 &gt; 5 &gt; 4 &gt; 3 &gt; 2

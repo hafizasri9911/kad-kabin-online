@@ -20,10 +20,41 @@ export const SUIT_SYMBOL: Record<Suit, string> = {
 
 export const SUIT_LABEL_MS: Record<Suit, string> = {
   spades: 'Spade',
-  hearts: 'Hati',
-  clubs: 'Kelawar',
-  diamonds: 'Berlian',
+  hearts: 'Heart',
+  clubs: 'Sakk',
+  diamonds: 'Diamond',
 };
+
+const API_SUIT_CODE: Record<Suit, string> = {
+  spades: 'S',
+  hearts: 'H',
+  clubs: 'C',
+  diamonds: 'D',
+};
+
+const API_RANK_CODE: Record<Rank, string> = {
+  2: '2',
+  3: '3',
+  4: '4',
+  5: '5',
+  6: '6',
+  7: '7',
+  8: '8',
+  9: '9',
+  10: '0',
+  11: 'J',
+  12: 'Q',
+  13: 'K',
+  14: 'A',
+};
+
+export function getCardCode(card: Pick<Card, 'suit' | 'rank'>): string {
+  return `${API_RANK_CODE[card.rank]}${API_SUIT_CODE[card.suit]}`;
+}
+
+export function getCardImageUrl(card: Pick<Card, 'suit' | 'rank'>): string {
+  return `https://deckofcardsapi.com/static/img/${getCardCode(card)}.png`;
+}
 
 export const RANK_LABEL: Record<Rank, string> = {
   2: '2',

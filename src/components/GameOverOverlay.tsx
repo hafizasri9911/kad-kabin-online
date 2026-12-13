@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Flame, Home, RotateCcw, ShieldCheck, Trophy } from 'lucide-react';
+import { DoorOpen, Eye, Flame, Home, RotateCcw, ShieldCheck, Trophy } from 'lucide-react';
 import { formatCard } from '../engine/deck';
 import { getRankedResults } from '../engine/rules';
 import type { GameState } from '../engine/types';
@@ -8,7 +8,9 @@ interface GameOverOverlayProps {
   state: GameState;
   myId: string;
   canRestart: boolean;
+  exitLabel?: string;
   onPlayAgain?: () => void;
+  onReturnToRoomLobby?: () => void;
   onBackToLobby: () => void;
 }
 
@@ -16,12 +18,15 @@ export function GameOverOverlay({
   state,
   myId,
   canRestart,
+  exitLabel = 'Lobi',
   onPlayAgain,
+  onReturnToRoomLobby,
   onBackToLobby,
 }: GameOverOverlayProps) {
   const ranked = getRankedResults(state.players);
   const kabinPlayer = ranked.find((p) => p.status === 'kabin');
   const me = state.players.find((p) => p.id === myId);
+  const isSpectator = !me;
   const meWon = me?.status === 'safe';
 
   return (
@@ -43,25 +48,33 @@ export function GameOverOverlay({
         <div
           className={[
             'px-5 py-5 text-center border-b border-emerald-400/15',
-            meWon
+            isSpectator || meWon
               ? 'bg-gradient-to-b from-emerald-800/60 to-emerald-950'
               : 'bg-gradient-to-b from-rose-900/60 to-emerald-950',
           ].join(' ')}
         >
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-black/25 border border-white/15 mb-2">
-            {meWon ? (
+            {isSpectator ? (
+              <Eye className="w-6 h-6 text-amber-300" />
+            ) : meWon ? (
               <Trophy className="w-6 h-6 text-amber-300" />
             ) : (
               <Flame className="w-6 h-6 text-rose-400" />
             )}
           </div>
           <h2 className="text-2xl font-black text-white tracking-tight">
-            {meWon ? 'Tahniah, Anda Selamat!' : 'Alamak, Anda KALAH!'}
+            {isSpectator
+              ? 'Permainan Tamat!'
+              : meWon
+                ? 'Tahniah, Anda Selamat!'
+                : 'Alamak, Anda KALAH!'}
           </h2>
           <p className="text-xs text-emerald-100/80 mt-1">
-            {kabinPlayer
-              ? `${kabinPlayer.name} ialah pemain terakhir memegang kad (${kabinPlayer.hand.length} kad).`
-              : 'Permainan tamat.'}
+            {isSpectator
+              ? `${kabinPlayer?.name ?? 'Pemain'} KALAH! Anda sudah berada dalam bilik & akan ikut bermain selepas ini.`
+              : kabinPlayer
+                ? `${kabinPlayer.name} ialah pemain terakhir memegang kad (${kabinPlayer.hand.length} kad).`
+                : 'Permainan tamat.'}
           </p>
 
           {/* Summary Stats */}
@@ -142,27 +155,38 @@ export function GameOverOverlay({
         </div>
 
         {/* Actions */}
-        <div className="p-4 pt-2 border-t border-emerald-400/15 grid grid-cols-3 gap-2">
+        <div className="p-4 pt-2 border-t border-emerald-400/15 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={onBackToLobby}
-            className="h-11 rounded-xl bg-emerald-900/70 hover:bg-emerald-800/80 border border-emerald-400/20 text-emerald-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            className="h-11 px-3 rounded-xl bg-emerald-900/70 hover:bg-emerald-800/80 border border-emerald-400/20 text-emerald-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
           >
             <Home className="w-4 h-4" />
-            <span>Lobi</span>
+            <span>{exitLabel}</span>
           </button>
+
+          {canRestart && onReturnToRoomLobby && (
+            <button
+              type="button"
+              onClick={onReturnToRoomLobby}
+              className="h-11 px-3 rounded-xl bg-emerald-800/80 hover:bg-emerald-700 border border-emerald-300/30 text-emerald-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <DoorOpen className="w-4 h-4" />
+              <span>Lobi Bilik</span>
+            </button>
+          )}
 
           {canRestart && onPlayAgain ? (
             <button
               type="button"
               onClick={onPlayAgain}
-              className="col-span-2 h-11 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+              className="flex-1 min-w-[140px] h-11 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               <span>Main Semula</span>
             </button>
           ) : (
-            <div className="col-span-2 h-11 rounded-xl bg-emerald-900/40 border border-emerald-400/15 text-emerald-200/80 font-semibold text-xs flex items-center justify-center px-3 text-center">
+            <div className="flex-1 min-w-[160px] h-11 rounded-xl bg-emerald-900/40 border border-emerald-400/15 text-emerald-200/80 font-semibold text-xs flex items-center justify-center px-3 text-center">
               Menunggu host mulakan semula...
             </div>
           )}

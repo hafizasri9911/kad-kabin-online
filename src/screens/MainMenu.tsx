@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { BookOpen, Globe, Play, RotateCcw, RotateCw, Settings, Spade, Users } from 'lucide-react';
 import { BOT_DIFFICULTY_OPTIONS, useSettings } from '../game/settings';
@@ -27,8 +28,20 @@ export function MainMenu({
   onOpenSettings,
 }: MainMenuProps) {
   const { botDifficulty, turnDirection, setTurnDirection } = useSettings();
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const botLabel =
     BOT_DIFFICULTY_OPTIONS.find((o) => o.id === botDifficulty)?.label ?? 'Medium';
+
+  const handleActionWithName = (cb: () => void) => {
+    if (playerName.trim().length === 0) {
+      setNameError('Sila masukkan nama anda dahulu sebelum bermain.');
+      nameInputRef.current?.focus();
+      return;
+    }
+    setNameError(null);
+    cb();
+  };
   return (
     <div className="felt-surface min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 py-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto">
       <div className="w-full max-w-md flex items-center justify-end gap-2">
@@ -85,14 +98,28 @@ export function MainMenu({
               Nama Pemain
             </label>
             <input
+              ref={nameInputRef}
               id="player-name"
               type="text"
               maxLength={14}
               value={playerName}
-              onChange={(e) => onChangeName(e.target.value)}
+              onChange={(e) => {
+                onChangeName(e.target.value);
+                if (e.target.value.trim().length > 0 && nameError) {
+                  setNameError(null);
+                }
+              }}
               placeholder="Masukkan nama anda..."
-              className="w-full rounded-xl bg-emerald-900/60 border border-emerald-400/30 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-emerald-200/40 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className={[
+                'w-full rounded-xl bg-emerald-900/60 border px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-emerald-200/40 focus:outline-none focus:ring-2',
+                nameError
+                  ? 'border-rose-400 focus:ring-rose-400'
+                  : 'border-emerald-400/30 focus:ring-amber-400',
+              ].join(' ')}
             />
+            {nameError && (
+              <p className="mt-1.5 text-xs font-bold text-rose-300">{nameError}</p>
+            )}
           </div>
 
           {/* Main Solo Section */}
@@ -169,7 +196,7 @@ export function MainMenu({
 
             <button
               type="button"
-              onClick={onStartSolo}
+              onClick={() => handleActionWithName(onStartSolo)}
               className="w-full h-11 rounded-xl bg-gradient-to-r from-amber-400 via-amber-400 to-yellow-300 text-slate-950 font-black text-sm tracking-wide shadow-[0_8px_22px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-slate-950" />
@@ -182,7 +209,7 @@ export function MainMenu({
             <button
               type="button"
               disabled={!isFirebaseConfigured}
-              onClick={onOpenOnline}
+              onClick={() => handleActionWithName(onOpenOnline)}
               className={[
                 'w-full h-12 rounded-2xl font-black text-sm tracking-wide border transition flex items-center justify-center gap-2',
                 isFirebaseConfigured

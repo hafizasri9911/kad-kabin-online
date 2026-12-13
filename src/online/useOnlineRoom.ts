@@ -29,6 +29,7 @@ import { useGameDriver } from '../game/useGameDriver';
 import {
   leaveRoom,
   publishGame,
+  returnRoomToLobby,
   sendAction,
   sendSurrender,
   sendTransferCancel,
@@ -36,8 +37,10 @@ import {
   sendTransferResponse,
   setBotCount,
   setRoomBotDifficulty,
+  setRoomRandomSeats,
   setRoomTurnDirection,
   setupPresence,
+  shuffleSeats,
   startGame,
   type RoomMember,
   type RoomMeta,
@@ -97,6 +100,8 @@ export interface OnlineRoomHook {
   meta: RoomMeta | null;
   members: Record<string, RoomMember>;
   isHost: boolean;
+  isSpectator: boolean;
+  spectators: Array<{ id: string; name: string; avatarColor: string }>;
   view: GameState | null;
   presence: Record<string, boolean>;
   handLocked: boolean;
@@ -110,7 +115,9 @@ export interface OnlineRoomHook {
   updateBots: (count: number) => void;
   updateTurnDirection: (dir: TurnDirection) => void;
   updateBotDifficulty: (diff: BotDifficulty) => void;
+  updateRandomSeats: (random: boolean) => void;
   startOrRestartGame: () => Promise<void>;
+  returnToLobby: () => Promise<void>;
   exitRoom: () => Promise<void>;
 }
 
@@ -192,10 +199,31 @@ export function useOnlineRoom(
     };
   }, [db, code, uid, isMember]);
 
-  // View synchronization: only swap when state.version === hand.version
+  // Reset game view state whenever host returns room to lobby
   useEffect(() => {
-    if (!pubState || !myHand) return;
-    if (pubVersion === handVersion && pubVersion >= 0) {
+    if (meta?.status === 'lobby') {
+      setView(null);
+      setPubState(null);
+      setMyHand(null);
+      setPubVersion(-1);
+      setHandVersion(-2);
+      setHostState(null);
+      setHandLocked(false);
+      pendingActionVersionRef.current = null;
+    }
+  }, [meta?.status]);
+
+  // View synchronization: seated players swap when state.version === hand.version;
+  // spectators who joined mid-game watch immediately from pubState with empty hand.
+  useEffect(() => {
+    if (!pubState || pubVersion < 0) return;
+    const amISeated = pubState.players.some((p) => p.id === uid);
+    if (!amISeated) {
+      setView(buildViewState(pubState, uid, []));
+      return;
+    }
+    if (!myHand) return;
+    if (pubVersion === handVersion) {
       setView(buildViewState(pubState, uid, myHand));
       if (
         pendingActionVersionRef.current !== null &&
@@ -466,6 +494,14 @@ export function useOnlineRoom(
     [db, code, isHost]
   );
 
+  const updateRandomSeats = useCallback(
+    (random: boolean) => {
+      if (!isHost) return;
+      setRoomRandomSeats(db, code, random).catch(() => {});
+    },
+    [db, code, isHost]
+  );
+
   const startOrRestartGame = useCallback(async () => {
     if (!isHost || !meta) return;
     const allEntries = Object.entries(members);
@@ -497,8 +533,12 @@ export function useOnlineRoom(
       });
     }
 
-    const seats = [...humanSeats, ...botSeats];
-    if (seats.length < 3 || seats.length > 8) return;
+    const baseSeats = [...humanSeats, ...botSeats];
+    if (baseSeats.length < 3 || baseSeats.length > 8) return;
+
+    const useRandom = meta.randomSeats ?? true;
+    const prevOrderIds = hostState?.players.map((p) => p.id);
+    const seats = useRandom ? shuffleSeats(baseSeats, prevOrderIds) : baseSeats;
 
     const nextVer = versionRef.current + 1;
     versionRef.current = nextVer;
@@ -508,7 +548,30 @@ export function useOnlineRoom(
     });
     lastPublishedSigRef.current = getPublishSignature(initial);
     setHostState(initial);
-  }, [db, code, uid, isHost, meta, members]);
+  }, [db, code, uid, isHost, meta, members, hostState?.players]);
+
+  const returnToLobby = useCallback(async () => {
+    if (!isHost) return;
+    setHostState(null);
+    await returnRoomToLobby(db, code);
+  }, [db, code, isHost]);
+
+  const isSpectator = Boolean(
+    meta?.status === 'playing' && view && !view.players.some((p) => p.id === uid)
+  );
+
+  const spectators = useMemo(() => {
+    if (meta?.status !== 'playing' || !view) return [];
+    const seatedIds = new Set(view.players.map((p) => p.id));
+    return Object.entries(members)
+      .filter(([id, m]) => (m.online || id === uid) && !seatedIds.has(id))
+      .sort(([, a], [, b]) => a.joinedAt - b.joinedAt)
+      .map(([id, m]) => ({
+        id,
+        name: m.name,
+        avatarColor: m.avatarColor,
+      }));
+  }, [meta?.status, view, members, uid]);
 
   const exitRoom = useCallback(async () => {
     const hostInLobby = Boolean(isHost && meta?.status === 'lobby');
@@ -519,6 +582,8 @@ export function useOnlineRoom(
     meta,
     members,
     isHost,
+    isSpectator,
+    spectators,
     view,
     presence,
     handLocked,
@@ -532,7 +597,9 @@ export function useOnlineRoom(
     updateBots,
     updateTurnDirection,
     updateBotDifficulty,
+    updateRandomSeats,
     startOrRestartGame,
+    returnToLobby,
     exitRoom,
   };
 }

@@ -68,7 +68,10 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
         <button
           type="button"
           onClick={() => voice.resumeAudio().catch(() => {})}
-          className="h-8 px-2 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-black flex items-center gap-1 animate-pulse cursor-pointer shrink-0"
+          className={[
+            'px-2 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-black flex items-center gap-1 animate-pulse cursor-pointer shrink-0',
+            compact ? 'h-7 sm:h-8' : 'h-8',
+          ].join(' ')}
         >
           <Volume2 className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden sm:inline">Ketik untuk dengar suara</span>
@@ -80,20 +83,48 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
         title={statusFull}
         aria-label={statusFull}
         className={[
-          'h-8 px-2 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap',
+          'rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap',
+          compact ? 'h-7 sm:h-8 px-1.5 sm:px-2' : 'h-8 px-2 gap-1.5',
           statusClasses,
         ].join(' ')}
       >
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClasses}`} />
         {compact ? (
           <>
-            <span className="sm:hidden">{statusShort}</span>
-            <span className="hidden sm:inline">{statusFull}</span>
+            <span className="md:hidden">{statusShort}</span>
+            <span className="hidden md:inline">{statusFull}</span>
           </>
         ) : (
           <span>{statusFull}</span>
         )}
       </span>
+
+      {/* Loudspeaker Route Toggle */}
+      <button
+        type="button"
+        disabled={voice.switchingSpeaker}
+        onClick={() => voice.toggleLoudspeaker().catch(() => {})}
+        aria-label={
+          voice.forceLoudspeaker
+            ? 'Mod Paksa Loudspeaker aktif (tekan untuk mod biasa)'
+            : 'Paksa Loudspeaker (tekan jika suara keluar di speaker telinga)'
+        }
+        title={
+          voice.forceLoudspeaker
+            ? 'Mod Loudspeaker Aktif'
+            : 'Paksa Loudspeaker (jika suara di speaker telinga)'
+        }
+        className={[
+          'rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer disabled:opacity-50',
+          compact ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 px-2.5',
+          voice.forceLoudspeaker
+            ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+            : 'bg-emerald-800/85 hover:bg-emerald-700 border-emerald-300/45 text-amber-200',
+        ].join(' ')}
+      >
+        <Volume2 className="w-3.5 h-3.5 shrink-0" />
+        {!compact && <span>Speaker</span>}
+      </button>
 
       {/* Mic / Listen-only Toggle */}
       <button
@@ -115,8 +146,8 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
               : 'Senyapkan mikrofon'
         }
         className={[
-          'h-8 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0',
-          compact ? 'w-8 sm:w-auto sm:px-2.5' : 'px-2.5',
+          'rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0',
+          compact ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 px-2.5',
           voice.noMic
             ? 'bg-slate-800/80 border-slate-500/40 text-slate-300 cursor-not-allowed'
             : voice.muted
@@ -145,8 +176,8 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
         aria-label="Keluar sembang suara"
         title="Keluar sembang suara"
         className={[
-          'h-8 rounded-lg bg-rose-600/85 hover:bg-rose-500 border border-rose-300/40 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
-          compact ? 'w-8 sm:w-auto sm:px-2.5' : 'px-2.5',
+          'rounded-lg bg-rose-600/85 hover:bg-rose-500 border border-rose-300/40 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
+          compact ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 px-2.5',
         ].join(' ')}
       >
         <PhoneOff className="w-3.5 h-3.5 shrink-0" />

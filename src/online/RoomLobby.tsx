@@ -5,6 +5,7 @@ import {
   Copy,
   Crown,
   Headphones,
+  ListOrdered,
   LogOut,
   MessageCircle,
   Minus,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   RotateCw,
   Share2,
+  Shuffle,
 } from 'lucide-react';
 import { VoiceControls } from '../components/VoiceControls';
 import type { BotDifficulty, TurnDirection } from '../engine/types';
@@ -30,6 +32,7 @@ interface RoomLobbyProps {
   onChangeBots: (count: number) => void;
   onChangeTurnDirection: (dir: TurnDirection) => void;
   onChangeBotDifficulty: (diff: BotDifficulty) => void;
+  onChangeRandomSeats: (random: boolean) => void;
   onStartGame: () => void;
   onLeave: () => void;
 }
@@ -44,6 +47,7 @@ export function RoomLobby({
   onChangeBots,
   onChangeTurnDirection,
   onChangeBotDifficulty,
+  onChangeRandomSeats,
   onStartGame,
   onLeave,
 }: RoomLobbyProps) {
@@ -67,6 +71,7 @@ export function RoomLobby({
   const canStart = totalPlayers >= 3 && totalPlayers <= 8;
   const turnDirection: TurnDirection = meta.turnDirection ?? 'kiri';
   const botDifficulty: BotDifficulty = meta.botDifficulty ?? 'medium';
+  const randomSeats = meta.randomSeats ?? true;
   const botDiffLabel =
     BOT_DIFFICULTY_OPTIONS.find((o) => o.id === botDifficulty)?.label ?? 'Medium';
 
@@ -279,6 +284,36 @@ export function RoomLobby({
                 </button>
               </div>
 
+              {/* Susunan Duduk (Owner bilik sahaja) */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeRandomSeats(true)}
+                  className={[
+                    'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                    randomSeats
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                      : 'bg-emerald-900/50 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/60',
+                  ].join(' ')}
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>Susunan Rawak</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeRandomSeats(false)}
+                  className={[
+                    'h-9 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer',
+                    !randomSeats
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                      : 'bg-emerald-900/50 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/60',
+                  ].join(' ')}
+                >
+                  <ListOrdered className="w-3.5 h-3.5" />
+                  <span>Ikut Turutan</span>
+                </button>
+              </div>
+
               {/* Bot AI Count */}
               <div className="flex items-center justify-between rounded-2xl bg-emerald-900/45 border border-emerald-400/15 px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
@@ -358,7 +393,8 @@ export function RoomLobby({
           ) : (
             <div className="pt-2 border-t border-emerald-400/15 text-center py-2 space-y-1">
               <p className="text-[11px] font-bold text-emerald-200/80">
-                Arah: {turnDirection === 'kanan' ? '↺ Mula Kanan' : '↻ Mula Kiri'}
+                Arah: {turnDirection === 'kanan' ? '↺ Mula Kanan' : '↻ Mula Kiri'} • Susunan:{' '}
+                {randomSeats ? '🎲 Rawak' : '📋 Ikut Turutan'}
                 {clampedBots > 0 ? ` • Bot: ${botDiffLabel}` : ''}
               </p>
               <p className="text-xs font-semibold text-amber-200 animate-pulse">

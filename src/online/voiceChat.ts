@@ -28,9 +28,34 @@ interface PeerRecord {
   remoteDescSet: boolean;
   makingOffer: boolean;
   iceQueue: RTCIceCandidateInit[];
-  audioEl: HTMLAudioElement | null;
+  mediaEl: HTMLVideoElement | null;
   reconnectTimer: number | null;
   fallbackOfferTimer: number | null;
+}
+
+interface NavigatorAudioSession {
+  type: string;
+}
+
+function getNavigatorAudioSession(): NavigatorAudioSession | null {
+  if (typeof navigator === 'undefined') return null;
+  return (
+    (navigator as unknown as { audioSession?: NavigatorAudioSession }).audioSession ?? null
+  );
+}
+
+function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function isAndroidInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return (
+    /Android/i.test(ua) &&
+    /wv\)|WhatsApp|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua)
+  );
 }
 
 export interface VoiceDiagnostics {
@@ -55,6 +80,7 @@ export class VoiceMesh {
   private joined = false;
   private muted = false;
   private noMic = false;
+  private forceLoudspeaker: boolean = isAndroidInAppWebView();
 
   private signalChain: Promise<void> = Promise.resolve();
   private unsubSignals: (() => void) | null = null;
@@ -86,6 +112,93 @@ export class VoiceMesh {
     this.onError = callbacks.onError;
   }
 
+  getForceLoudspeaker(): boolean {
+    return this.forceLoudspeaker;
+  }
+
+  private setupLocalAnalyser(stream: MediaStream): void {
+    try {
+      this.localSource?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.localSource = null;
+    this.localAnalyser = null;
+
+    if (this.localMonitorStream) {
+      for (const track of this.localMonitorStream.getTracks()) {
+        track.stop();
+      }
+      this.localMonitorStream = null;
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      if (!this.audioCtx || this.audioCtx.state === 'closed') {
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      this.localMonitorStream = stream.clone();
+      this.localAnalyser = this.audioCtx.createAnalyser();
+      this.localAnalyser.fftSize = 256;
+      this.localSource = this.audioCtx.createMediaStreamSource(this.localMonitorStream);
+      this.localSource.connect(this.localAnalyser);
+    } catch {
+      // Ignore analyser errors
+    }
+  }
+
+  private applyAudioSessionForVoice(noMic: boolean): void {
+    const session = getNavigatorAudioSession();
+    if (!session) return;
+    try {
+      session.type = noMic ? 'playback' : 'play-and-record';
+    } catch {
+      // ignore unsupported session types
+    }
+  }
+
+  private async acquireMicStream(disableEchoCancellation: boolean): Promise<MediaStream | null> {
+    if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+      return null;
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: !disableEchoCancellation,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+  }
+
+  private applyPreferredSpeakerSink(el: HTMLMediaElement): void {
+    if (!('setSinkId' in el) || !navigator.mediaDevices?.enumerateDevices) return;
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then((devices) => {
+        const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.deviceId);
+        const speaker = outputs.find(
+          (d) =>
+            /speaker|loud|pembesar|hands-free/i.test(d.label) &&
+            !/earpiece|receiver/i.test(d.label)
+        );
+        if (speaker) {
+          (
+            el as HTMLMediaElement & { setSinkId: (id: string) => Promise<void> }
+          )
+            .setSinkId(speaker.deviceId)
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
   async join(): Promise<{ noMic: boolean }> {
     if (this.joined) return { noMic: this.noMic };
     this.onError(null);
@@ -96,24 +209,29 @@ export class VoiceMesh {
       throw new Error(msg);
     }
 
+    const session = getNavigatorAudioSession();
+    if (session) {
+      try {
+        session.type = 'auto';
+      } catch {
+        // ignore
+      }
+    }
+
     let stream: MediaStream | null = null;
     let noMic = false;
 
-    if (navigator.mediaDevices?.getUserMedia) {
+    if (typeof navigator.mediaDevices?.getUserMedia === 'function') {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        stream = await this.acquireMicStream(this.forceLoudspeaker);
       } catch {
         noMic = true;
       }
     } else {
       noMic = true;
     }
+
+    this.applyAudioSessionForVoice(noMic);
 
     this.localStream = stream;
     this.noMic = noMic;
@@ -126,24 +244,7 @@ export class VoiceMesh {
 
     // Clone local stream for speaking analyser so outgoing WebRTC track is untouched
     if (stream) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        try {
-          this.audioCtx = new AudioCtx();
-          if (this.audioCtx.state === 'suspended') {
-            this.audioCtx.resume().catch(() => {});
-          }
-          this.localMonitorStream = stream.clone();
-          this.localAnalyser = this.audioCtx.createAnalyser();
-          this.localAnalyser.fftSize = 256;
-          this.localSource = this.audioCtx.createMediaStreamSource(this.localMonitorStream);
-          this.localSource.connect(this.localAnalyser);
-        } catch {
-          // Ignore analyser errors
-        }
-      }
+      this.setupLocalAnalyser(stream);
     }
 
     // Clear stale signals and attach signal listener BEFORE announcing ourselves
@@ -246,7 +347,7 @@ export class VoiceMesh {
       remoteDescSet: false,
       makingOffer: false,
       iceQueue: [],
-      audioEl: null,
+      mediaEl: null,
       reconnectTimer: null,
       fallbackOfferTimer: null,
     };
@@ -303,28 +404,43 @@ export class VoiceMesh {
 
   private attachRemoteAudio(record: PeerRecord, stream: MediaStream): void {
     // IMPORTANT: Never attach createMediaStreamSource() to remote stream;
-    // keep remote <audio> off-screen without display:none so Chromium/Safari play it reliably.
-    if (!record.audioEl) {
-      const audio = document.createElement('audio');
-      audio.autoplay = true;
-      audio.muted = false;
-      audio.volume = 1.0;
-      audio.setAttribute('playsinline', 'true');
-      audio.style.position = 'fixed';
-      audio.style.width = '1px';
-      audio.style.height = '1px';
-      audio.style.opacity = '0';
-      audio.style.pointerEvents = 'none';
-      audio.style.left = '-9999px';
-      document.body.appendChild(audio);
-      record.audioEl = audio;
+    // use off-screen <video playsinline> without display:none so mobile OS prefers loudspeaker over earpiece.
+    if (!record.mediaEl) {
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.muted = false;
+      video.volume = 1.0;
+      video.playsInline = true;
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('webkit-playsinline', 'true');
+      video.style.position = 'fixed';
+      video.style.width = '1px';
+      video.style.height = '1px';
+      video.style.opacity = '0';
+      video.style.pointerEvents = 'none';
+      video.style.left = '-9999px';
+      document.body.appendChild(video);
+      record.mediaEl = video;
+      this.applyPreferredSpeakerSink(video);
     }
 
-    record.audioEl.srcObject = stream;
-    record.audioEl.play().catch(() => {
+    const mediaEl = record.mediaEl;
+    mediaEl.srcObject = stream;
+    mediaEl.play().catch(() => {
       this.onNeedsTapChange(true);
       this.attachAutoUnlockListener();
     });
+
+    if (isMobileDevice()) {
+      window.setTimeout(() => {
+        if (!this.joined || record.mediaEl !== mediaEl) return;
+        this.applyAudioSessionForVoice(this.noMic);
+        this.applyPreferredSpeakerSink(mediaEl);
+        if (mediaEl.paused) {
+          mediaEl.play().catch(() => {});
+        }
+      }, 80);
+    }
   }
 
   private attachAutoUnlockListener(): void {
@@ -481,15 +597,105 @@ export class VoiceMesh {
     }
   }
 
+  async setForceLoudspeaker(next: boolean): Promise<boolean> {
+    this.forceLoudspeaker = next;
+    if (!this.joined) return this.forceLoudspeaker;
+
+    if (!this.noMic && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+      // Stop existing mic tracks BEFORE requesting updated echoCancellation constraints (WebKit bug #287872)
+      try {
+        this.localSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.localSource = null;
+      this.localAnalyser = null;
+
+      if (this.localMonitorStream) {
+        for (const track of this.localMonitorStream.getTracks()) {
+          track.stop();
+        }
+        this.localMonitorStream = null;
+      }
+      if (this.localStream) {
+        for (const track of this.localStream.getTracks()) {
+          track.stop();
+        }
+        this.localStream = null;
+      }
+
+      const session = getNavigatorAudioSession();
+      if (session) {
+        try {
+          session.type = 'playback';
+          session.type = 'auto';
+        } catch {
+          // ignore
+        }
+      }
+
+      try {
+        const newStream = await this.acquireMicStream(next);
+        if (newStream) {
+          for (const track of newStream.getAudioTracks()) {
+            track.enabled = !this.muted;
+          }
+          this.applyAudioSessionForVoice(false);
+          this.localStream = newStream;
+          this.setupLocalAnalyser(newStream);
+
+          const newTrack = newStream.getAudioTracks()[0];
+          if (newTrack) {
+            await Promise.all(
+              Array.from(this.peers.values()).map(async (record) => {
+                const sender = record.pc
+                  .getSenders()
+                  .find((s) => !s.track || s.track.kind === 'audio');
+                if (sender) {
+                  await sender.replaceTrack(newTrack).catch(() => {});
+                }
+              })
+            );
+          }
+        }
+      } catch {
+        this.onError('Gagal menukar mod pembesar suara mikrofon.');
+      }
+    } else {
+      this.applyAudioSessionForVoice(this.noMic);
+    }
+
+    // Flush remote <video> media routes so OS re-evaluates output sink
+    for (const record of this.peers.values()) {
+      const el = record.mediaEl;
+      if (!el || !el.srcObject) continue;
+      const stream = el.srcObject;
+      el.srcObject = null;
+      el.load();
+      el.srcObject = stream;
+      this.applyPreferredSpeakerSink(el);
+      try {
+        await el.play();
+      } catch {
+        this.onNeedsTapChange(true);
+        this.attachAutoUnlockListener();
+      }
+    }
+
+    return this.forceLoudspeaker;
+  }
+
   async resumeAudio(): Promise<void> {
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume().catch(() => {});
     }
+    this.applyAudioSessionForVoice(this.noMic);
     let anyFailed = false;
     for (const record of this.peers.values()) {
-      if (record.audioEl) {
+      if (record.mediaEl) {
+        this.applyPreferredSpeakerSink(record.mediaEl);
         try {
-          await record.audioEl.play();
+          await record.mediaEl.play();
         } catch {
           anyFailed = true;
         }
@@ -512,9 +718,9 @@ export class VoiceMesh {
     } catch {
       // ignore
     }
-    if (record.audioEl) {
-      record.audioEl.srcObject = null;
-      record.audioEl.remove();
+    if (record.mediaEl) {
+      record.mediaEl.srcObject = null;
+      record.mediaEl.remove();
     }
     this.peers.delete(peerUid);
   }
@@ -562,6 +768,16 @@ export class VoiceMesh {
       this.audioCtx = null;
     }
 
+    const session = getNavigatorAudioSession();
+    if (session) {
+      try {
+        session.type = 'playback';
+        session.type = 'auto';
+      } catch {
+        // ignore
+      }
+    }
+
     const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
     await onDisconnect(myPartRef).cancel().catch(() => {});
     await remove(myPartRef).catch(() => {});
@@ -578,6 +794,8 @@ export interface VoiceChatState {
   muted: boolean;
   noMic: boolean;
   needsTap: boolean;
+  forceLoudspeaker: boolean;
+  switchingSpeaker: boolean;
   error: string | null;
   voiceIds: Set<string>;
   speakingIds: Set<string>;
@@ -588,6 +806,7 @@ export interface VoiceChatState {
   join: () => Promise<void>;
   leave: () => Promise<void>;
   toggleMute: () => Promise<void>;
+  toggleLoudspeaker: () => Promise<void>;
   resumeAudio: () => Promise<void>;
   clearError: () => void;
 }
@@ -598,6 +817,8 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
   const [muted, setMuted] = useState(false);
   const [noMic, setNoMic] = useState(false);
   const [needsTap, setNeedsTap] = useState(false);
+  const [forceLoudspeaker, setForceLoudspeaker] = useState<boolean>(() => isAndroidInAppWebView());
+  const [switchingSpeaker, setSwitchingSpeaker] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voiceIds, setVoiceIds] = useState<Set<string>>(() => new Set());
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(() => new Set());
@@ -626,6 +847,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
       onError: setError,
     });
     meshRef.current = mesh;
+    setForceLoudspeaker(mesh.getForceLoudspeaker());
 
     const partRef = ref(db, `rooms/${code}/voice/participants`);
     const unsub = onValue(partRef, (snap) => {
@@ -676,6 +898,18 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     await meshRef.current.setMuted(next);
   }, [joined, muted, noMic]);
 
+  const toggleLoudspeaker = useCallback(async () => {
+    if (!meshRef.current || !joined || switchingSpeaker) return;
+    setSwitchingSpeaker(true);
+    const next = !forceLoudspeaker;
+    try {
+      const result = await meshRef.current.setForceLoudspeaker(next);
+      setForceLoudspeaker(result);
+    } finally {
+      setSwitchingSpeaker(false);
+    }
+  }, [joined, switchingSpeaker, forceLoudspeaker]);
+
   const resumeAudio = useCallback(async () => {
     if (!meshRef.current) return;
     await meshRef.current.resumeAudio();
@@ -691,6 +925,8 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     muted,
     noMic,
     needsTap,
+    forceLoudspeaker,
+    switchingSpeaker,
     error,
     voiceIds,
     speakingIds,
@@ -701,6 +937,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     join,
     leave,
     toggleMute,
+    toggleLoudspeaker,
     resumeAudio,
     clearError,
   };

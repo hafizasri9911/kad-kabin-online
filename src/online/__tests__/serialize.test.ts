@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOT_PROFILES, createGameFromSeats, getValidCards, playCard, resolveRound } from '../../engine/rules';
 import type { SeatInfo } from '../../engine/types';
+import { shuffleSeats } from '../roomApi';
 import { buildViewState, toPublicState } from '../serialize';
 
 describe('Online State Serialization', () => {
@@ -58,5 +59,47 @@ describe('Online State Serialization', () => {
 
     const view = buildViewState(pub, 'uid-ali', state.players[0].hand);
     expect(view.players.map((p) => p.hand)).toEqual(state.players.map((p) => p.hand));
+  });
+
+  it('builds a clean spectator view without a seated hand and reveals cards at game_over', () => {
+    const full = createGameFromSeats(seats);
+    const pubPlaying = toPublicState(full, 1);
+    const spectatorView = buildViewState(pubPlaying, 'uid-spectator', []);
+
+    expect(spectatorView.players.find((p) => p.id === 'uid-spectator')).toBeUndefined();
+    expect(spectatorView.players).toHaveLength(3);
+    for (const p of spectatorView.players) {
+      expect(p.hand.every((c) => c.id.startsWith(`hidden-${p.id}-`))).toBe(true);
+    }
+
+    let state = full;
+    while (state.phase !== 'game_over') {
+      if (state.phase === 'round_resolving') {
+        state = resolveRound(state);
+      } else {
+        const cur = state.players[state.currentTurnIndex];
+        const valid = getValidCards(state, cur.id);
+        state = playCard(state, cur.id, valid[0].id);
+      }
+    }
+    const pubOver = toPublicState(state, 50);
+    const spectatorOver = buildViewState(pubOver, 'uid-spectator', []);
+    expect(spectatorOver.players.map((p) => p.hand)).toEqual(state.players.map((p) => p.hand));
+  });
+
+  it('shuffleSeats preserves all seats and avoids repeating previous order when >= 3 seats', () => {
+    const fourSeats: SeatInfo[] = [
+      { id: 'u1', name: 'Ali', isHuman: true, avatarColor: '#10b981' },
+      { id: 'u2', name: 'Budi', isHuman: true, avatarColor: '#38bdf8' },
+      { id: 'u3', name: 'Aina', isHuman: true, avatarColor: '#ec4899' },
+      { id: 'bot-1', name: 'Amir', isHuman: false, avatarColor: '#f59e0b' },
+    ];
+    const prevIds = fourSeats.map((s) => s.id);
+    // Use constant rng returning 0.9999 so pure Fisher-Yates without swap would keep original order
+    const shuffled = shuffleSeats(fourSeats, prevIds, () => 0.9999);
+
+    expect(shuffled).toHaveLength(4);
+    expect(new Set(shuffled.map((s) => s.id))).toEqual(new Set(prevIds));
+    expect(shuffled.map((s) => s.id)).not.toEqual(prevIds);
   });
 });

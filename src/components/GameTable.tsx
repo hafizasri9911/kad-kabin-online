@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Flag } from 'lucide-react';
+import { Eye, Flag } from 'lucide-react';
 import { getValidCards, isCardCutting } from '../engine/rules';
 import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
@@ -21,6 +21,7 @@ interface GameTableProps {
   canRestart: boolean;
   handLocked?: boolean;
   fastBotSpeed?: boolean;
+  exitLabel?: string;
   topBarExtra?: ReactNode;
   banner?: ReactNode;
   presence?: Record<string, boolean>;
@@ -32,6 +33,7 @@ interface GameTableProps {
   onCancelTransfer?: () => void;
   onSurrender?: () => void;
   onPlayAgain?: () => void;
+  onReturnToRoomLobby?: () => void;
   onToggleFastBot?: () => void;
   onExit: () => void;
 }
@@ -42,6 +44,7 @@ export function GameTable({
   canRestart,
   handLocked = false,
   fastBotSpeed = false,
+  exitLabel,
   topBarExtra,
   banner,
   presence,
@@ -53,6 +56,7 @@ export function GameTable({
   onCancelTransfer,
   onSurrender,
   onPlayAgain,
+  onReturnToRoomLobby,
   onToggleFastBot,
   onExit,
 }: GameTableProps) {
@@ -184,7 +188,7 @@ export function GameTable({
         humanCanCut={humanCanCut}
       />
 
-      {me && (
+      {me ? (
         <PlayerHand
           state={view}
           myId={myId}
@@ -200,6 +204,23 @@ export function GameTable({
           onPlayCard={handlePlay}
           onToggleFastBot={onToggleFastBot}
         />
+      ) : (
+        <section
+          aria-label="Mod Penonton"
+          className="w-full shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-emerald-950/75 border-t border-emerald-400/20 backdrop-blur-md z-20"
+        >
+          <div className="max-w-2xl mx-auto rounded-2xl bg-emerald-900/55 border border-emerald-300/25 px-3.5 py-2.5 flex items-center gap-2.5 text-left">
+            <div className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center shrink-0">
+              <Eye className="w-4 h-4 text-amber-300" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-black text-amber-300">Mod Penonton</p>
+              <p className="text-[11px] font-medium text-emerald-100/85 leading-snug">
+                Menonton permainan semasa — anda automatik ada dalam bilik &amp; ikut bermain pada pusingan seterusnya.
+              </p>
+            </div>
+          </div>
+        </section>
       )}
 
       {onRequestTransfer && onRespondTransfer && onCancelTransfer && (
@@ -269,7 +290,9 @@ export function GameTable({
           state={view}
           myId={myId}
           canRestart={canRestart}
+          exitLabel={exitLabel}
           onPlayAgain={onPlayAgain}
+          onReturnToRoomLobby={onReturnToRoomLobby}
           onBackToLobby={onExit}
         />
       )}

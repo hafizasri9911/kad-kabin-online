@@ -45,7 +45,7 @@ export function TopBar({
 
   return (
     <header className="w-full shrink-0 px-2.5 sm:px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-1.5 bg-emerald-950/65 backdrop-blur-md border-b border-emerald-400/15 z-20">
-      <div className="max-w-2xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
+      <div className="max-w-3xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Left: Exit + Brand + Round */}
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -54,10 +54,13 @@ export function TopBar({
             title="Kembali ke Lobi"
             aria-label="Kembali ke Lobi"
             className={[
-              'h-8 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
+              'rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
+              topBarExtra ? 'h-7 sm:h-8' : 'h-8',
               confirmExit
                 ? 'px-2 bg-rose-600/90 border-rose-400 text-white'
-                : 'w-8 bg-emerald-900/60 border-emerald-400/20 text-emerald-100 hover:bg-emerald-800/70',
+                : topBarExtra
+                  ? 'w-7 sm:w-8 bg-emerald-900/60 border-emerald-400/20 text-emerald-100 hover:bg-emerald-800/70'
+                  : 'w-8 bg-emerald-900/60 border-emerald-400/20 text-emerald-100 hover:bg-emerald-800/70',
             ].join(' ')}
           >
             <Home className="w-3.5 h-3.5 shrink-0" />
@@ -66,16 +69,18 @@ export function TopBar({
 
           <div
             className={[
-              'items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg bg-emerald-900/50 border border-emerald-400/15 shrink-0',
+              'items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg bg-emerald-900/50 border border-emerald-400/15 shrink-0',
               confirmExit ? 'hidden sm:flex' : 'flex',
             ].join(' ')}
           >
-            <span className="hidden min-[420px]:inline text-xs font-black tracking-wider text-amber-300">
+            <span className="hidden min-[440px]:inline text-xs font-black tracking-wider text-amber-300">
               KABIN
             </span>
-            <span className="hidden min-[420px]:inline text-emerald-400/40">•</span>
+            <span className="hidden min-[440px]:inline text-emerald-400/40">•</span>
             <span className="text-[11px] font-bold text-emerald-100 whitespace-nowrap">
-              Pusingan {roundNumber}
+              <span className={topBarExtra ? 'hidden min-[400px]:inline' : ''}>Pusingan </span>
+              {topBarExtra && <span className="min-[400px]:hidden">P</span>}
+              {roundNumber}
             </span>
             <span
               title={turnDirection === 'kanan' ? 'Mula Kanan (Lawan Jam)' : 'Mula Kiri (Ikut Jam)'}
@@ -106,10 +111,13 @@ export function TopBar({
             onClick={onOpenLog}
             aria-label="Log Pusingan"
             title="Log Pusingan"
-            className="h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
+            className={[
+              'rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer',
+              topBarExtra ? 'h-7 w-7 sm:h-8 lg:w-auto lg:px-2.5' : 'h-8 w-8 sm:w-auto sm:px-2.5',
+            ].join(' ')}
           >
             <ScrollText className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="hidden sm:inline">Log Pusingan</span>
+            <span className={topBarExtra ? 'hidden lg:inline' : 'hidden sm:inline'}>Log Pusingan</span>
           </button>
 
           <button
@@ -117,10 +125,13 @@ export function TopBar({
             onClick={onOpenRules}
             aria-label="Peraturan"
             title="Peraturan"
-            className="h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
+            className={[
+              'rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer',
+              topBarExtra ? 'h-7 w-7 sm:h-8 lg:w-auto lg:px-2.5' : 'h-8 w-8 sm:w-auto sm:px-2.5',
+            ].join(' ')}
           >
             <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="hidden sm:inline">Peraturan</span>
+            <span className={topBarExtra ? 'hidden lg:inline' : 'hidden sm:inline'}>Peraturan</span>
           </button>
 
           <button
@@ -128,10 +139,13 @@ export function TopBar({
             onClick={onOpenSettings}
             aria-label="Tetapan"
             title="Tetapan"
-            className="h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
+            className={[
+              'rounded-lg bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-400/20 text-emerald-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer',
+              topBarExtra ? 'h-7 w-7 sm:h-8 lg:w-auto lg:px-2.5' : 'h-8 w-8 sm:w-auto sm:px-2.5',
+            ].join(' ')}
           >
             <Settings className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-            <span className="hidden sm:inline">Tetapan</span>
+            <span className={topBarExtra ? 'hidden lg:inline' : 'hidden sm:inline'}>Tetapan</span>
           </button>
 
           {!topBarExtra && (

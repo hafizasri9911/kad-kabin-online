@@ -29,6 +29,7 @@ export interface RoomMeta {
   botCount: number;
   turnDirection?: TurnDirection;
   botDifficulty?: BotDifficulty;
+  randomSeats?: boolean;
   createdAt: number;
 }
 
@@ -61,7 +62,10 @@ function generateRoomCode(): string {
 }
 
 export async function createRoom(db: Database, uid: string, rawName: string): Promise<string> {
-  const name = rawName.trim() || 'Hos';
+  const name = rawName.trim();
+  if (!name) {
+    throw new Error('Sila masukkan nama anda dahulu.');
+  }
 
   let code = '';
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -83,6 +87,7 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
     botCount: 2,
     turnDirection: 'kiri',
     botDifficulty: 'medium',
+    randomSeats: true,
     createdAt: Date.now(),
   };
 
@@ -109,7 +114,10 @@ export async function joinRoom(
   if (!code) {
     throw new Error('Sila masukkan kod bilik.');
   }
-  const name = rawName.trim() || 'Pemain';
+  const name = rawName.trim();
+  if (!name) {
+    throw new Error('Sila masukkan nama anda dahulu.');
+  }
 
   const metaSnap = await get(ref(db, `rooms/${code}/meta`));
   if (!metaSnap.exists()) {
@@ -133,14 +141,12 @@ export async function joinRoom(
     return code;
   }
 
-  if (meta.status !== 'lobby') {
-    throw new Error('Permainan sudah bermula');
+  const onlineCount = Object.values(members).filter((m) => m.online).length;
+  if (onlineCount >= 8 || Object.keys(members).length >= 12) {
+    throw new Error('Bilik penuh (maksimum 8 pemain)');
   }
 
   const count = Object.keys(members).length;
-  if (count >= 8) {
-    throw new Error('Bilik penuh');
-  }
 
   const usedColors = new Set(Object.values(members).map((m) => m.avatarColor));
   const avatarColor =
@@ -177,6 +183,50 @@ export async function setRoomBotDifficulty(
   difficulty: BotDifficulty
 ): Promise<void> {
   await set(ref(db, `rooms/${code}/meta/botDifficulty`), difficulty);
+}
+
+export async function setRoomRandomSeats(
+  db: Database,
+  code: string,
+  randomSeats: boolean
+): Promise<void> {
+  await set(ref(db, `rooms/${code}/meta/randomSeats`), randomSeats);
+}
+
+export function shuffleSeats(
+  seats: readonly SeatInfo[],
+  prevOrderIds?: readonly string[],
+  rng: () => number = Math.random
+): SeatInfo[] {
+  const fisherYates = (items: readonly SeatInfo[]): SeatInfo[] => {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  };
+
+  const canAvoidPrev =
+    Boolean(prevOrderIds) &&
+    prevOrderIds!.length === seats.length &&
+    seats.length >= 3 &&
+    prevOrderIds!.every((id) => seats.some((s) => s.id === id));
+
+  let result = fisherYates(seats);
+  if (canAvoidPrev) {
+    const isSameOrder = (candidate: readonly SeatInfo[]) =>
+      candidate.every((s, idx) => s.id === prevOrderIds![idx]);
+
+    for (let attempt = 0; attempt < 5 && isSameOrder(result); attempt++) {
+      result = fisherYates(seats);
+    }
+    if (isSameOrder(result)) {
+      [result[0], result[1]] = [result[1], result[0]];
+    }
+  }
+
+  return result;
 }
 
 export async function leaveRoom(
@@ -245,9 +295,17 @@ export async function startGame(
   options?: { turnDirection?: TurnDirection; botDifficulty?: BotDifficulty }
 ): Promise<GameState> {
   const initial = createGameFromSeats(seats, customDeck, options);
-  await set(ref(db, `rooms/${code}/meta/status`), 'playing');
   await publishGame(db, code, initial, version);
+  await set(ref(db, `rooms/${code}/meta/status`), 'playing');
   return initial;
+}
+
+export async function returnRoomToLobby(db: Database, code: string): Promise<void> {
+  await set(ref(db, `rooms/${code}/meta/status`), 'lobby');
+  await Promise.all([
+    remove(ref(db, `rooms/${code}/state`)).catch(() => {}),
+    remove(ref(db, `rooms/${code}/hostPrivate`)).catch(() => {}),
+  ]);
 }
 
 export async function sendAction(

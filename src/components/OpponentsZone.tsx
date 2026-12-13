@@ -67,7 +67,9 @@ export function OpponentsZone({
                   ? 'grid-cols-4'
                   : opponents.length <= 6
                     ? 'grid-cols-3 sm:grid-cols-6'
-                    : 'grid-cols-4 sm:grid-cols-7',
+                    : opponents.length === 7
+                      ? 'grid-cols-4 sm:grid-cols-7'
+                      : 'grid-cols-4 sm:grid-cols-4 md:grid-cols-8',
         ].join(' ')}
       >
         {opponents.map((opp) => {

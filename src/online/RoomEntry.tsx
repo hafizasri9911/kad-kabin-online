@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, DoorOpen, PlusCircle } from 'lucide-react';
 
 interface RoomEntryProps {
@@ -23,11 +23,38 @@ export function RoomEntry({
   onBack,
 }: RoomEntryProps) {
   const [code, setCode] = useState(initialCode);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (playerName.trim().length === 0) {
+      nameInputRef.current?.focus();
+    }
+  }, []);
+
+  const ensureValidName = (): boolean => {
+    if (playerName.trim().length === 0) {
+      setLocalError('Sila masukkan nama anda dahulu.');
+      nameInputRef.current?.focus();
+      return false;
+    }
+    setLocalError(null);
+    return true;
+  };
+
+  const handleCreateClick = () => {
+    if (!ensureValidName()) return;
+    onCreateRoom();
+  };
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!ensureValidName()) return;
     onJoinRoom(code);
   };
+
+  const displayError = localError || error;
+  const trimmedInitialCode = initialCode.trim();
 
   return (
     <div className="felt-surface min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -50,6 +77,12 @@ export function RoomEntry({
           </p>
         </div>
 
+        {trimmedInitialCode.length >= 4 && (
+          <div className="rounded-xl bg-amber-400/15 border border-amber-400/45 px-3.5 py-2 text-xs font-bold text-amber-200 text-center">
+            Jemputan Bilik {code || trimmedInitialCode} — Masukkan nama anda dahulu &amp; tekan Sertai!
+          </div>
+        )}
+
         <div>
           <label
             htmlFor="online-name"
@@ -58,26 +91,37 @@ export function RoomEntry({
             Nama Anda
           </label>
           <input
+            ref={nameInputRef}
             id="online-name"
             type="text"
             maxLength={14}
             value={playerName}
-            onChange={(e) => onChangeName(e.target.value)}
+            onChange={(e) => {
+              onChangeName(e.target.value);
+              if (e.target.value.trim().length > 0 && localError) {
+                setLocalError(null);
+              }
+            }}
             placeholder="Masukkan nama anda..."
-            className="w-full rounded-xl bg-emerald-900/60 border border-emerald-400/30 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-emerald-200/40 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            className={[
+              'w-full rounded-xl bg-emerald-900/60 border px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-emerald-200/40 focus:outline-none focus:ring-2',
+              localError
+                ? 'border-rose-400 focus:ring-rose-400'
+                : 'border-emerald-400/30 focus:ring-amber-400',
+            ].join(' ')}
           />
         </div>
 
-        {error && (
+        {displayError && (
           <div className="rounded-xl bg-rose-950/80 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
-            {error}
+            {displayError}
           </div>
         )}
 
         <button
           type="button"
           disabled={busy}
-          onClick={onCreateRoom}
+          onClick={handleCreateClick}
           className="w-full h-12 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
         >
           <PlusCircle className="w-4 h-4" />

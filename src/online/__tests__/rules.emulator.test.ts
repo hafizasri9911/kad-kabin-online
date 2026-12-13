@@ -4,7 +4,7 @@ import { connectDatabaseEmulator, get, getDatabase, push, ref, set } from 'fireb
 import { afterAll, describe, expect, it } from 'vitest';
 import { BOT_PROFILES } from '../../engine/rules';
 import type { SeatInfo } from '../../engine/types';
-import { createRoom, joinRoom, setBotCount, startGame } from '../roomApi';
+import { createRoom, joinRoom, returnRoomToLobby, setBotCount, setRoomRandomSeats, startGame } from '../roomApi';
 
 const hasEmulator = Boolean(process.env.FIREBASE_DATABASE_EMULATOR_HOST);
 
@@ -83,5 +83,31 @@ describe.skipIf(!hasEmulator)('Firebase RTDB Security Rules', () => {
     await expect(
       push(ref(guest.db, `rooms/${code}/actions`), { uid: hostUid, cardId: 'spades-14', ts: 1 })
     ).rejects.toThrow();
+
+    // Empty name is rejected before creating or joining rooms
+    await expect(createRoom(host.db, hostUid, '   ')).rejects.toThrow();
+    await expect(joinRoom(guest.db, code, guestUid, '   ')).rejects.toThrow();
+
+    // Random seat toggle: Host CAN change randomSeats, Guest CANNOT
+    await expect(setRoomRandomSeats(host.db, code, false)).resolves.toBeUndefined();
+    await expect(setRoomRandomSeats(guest.db, code, true)).rejects.toThrow();
+
+    // Mid-game spectator join: allowed when status === 'playing', sees state, cannot see host/guest hands or hostPrivate
+    const spectator = makeApp('test-spectator');
+    const spectatorCred = await signInAnonymously(spectator.auth);
+    const spectatorUid = spectatorCred.user.uid;
+
+    await expect(joinRoom(spectator.db, code, spectatorUid, 'Haziq')).resolves.toBe(code);
+    const specStateSnap = await get(ref(spectator.db, `rooms/${code}/state`));
+    expect(specStateSnap.exists()).toBe(true);
+    await expect(get(ref(spectator.db, `rooms/${code}/hands/${hostUid}`))).rejects.toThrow();
+    await expect(get(ref(spectator.db, `rooms/${code}/hostPrivate`))).rejects.toThrow();
+
+    // Host can return room to lobby (preserving members including mid-game spectator)
+    await expect(returnRoomToLobby(host.db, code)).resolves.toBeUndefined();
+    const metaAfterReturn = await get(ref(host.db, `rooms/${code}/meta/status`));
+    expect(metaAfterReturn.val()).toBe('lobby');
+    const specMemberSnap = await get(ref(spectator.db, `rooms/${code}/members/${spectatorUid}`));
+    expect(specMemberSnap.exists()).toBe(true);
   }, 20000);
 });

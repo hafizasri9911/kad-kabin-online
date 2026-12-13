@@ -27,9 +27,10 @@ export function App() {
 
   const [playerName, setPlayerName] = useState<string>(() => {
     try {
-      return localStorage.getItem(PLAYER_NAME_KEY) || 'Anda';
+      const saved = (localStorage.getItem(PLAYER_NAME_KEY) ?? '').trim();
+      return saved === 'Anda' ? '' : saved;
     } catch {
-      return 'Anda';
+      return '';
     }
   });
   const [totalPlayers, setTotalPlayers] = useState<number>(4);

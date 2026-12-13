@@ -11,7 +11,7 @@
         "members": {
           ".read": "auth != null",
           "$uid": {
-            ".write": "auth != null && ((auth.uid === $uid && (data.exists() || root.child('rooms').child($code).child('meta/status').val() === 'lobby')) || root.child('rooms').child($code).child('meta/hostUid').val() === auth.uid)",
+            ".write": "auth != null && ((auth.uid === $uid && (data.exists() || root.child('rooms').child($code).child('meta/status').val() === 'lobby' || root.child('rooms').child($code).child('meta/status').val() === 'playing')) || root.child('rooms').child($code).child('meta/hostUid').val() === auth.uid)",
             ".validate": "!newData.exists() || newData.hasChildren(['name', 'joinedAt'])"
           }
         },

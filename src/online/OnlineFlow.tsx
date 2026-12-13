@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { get, ref } from 'firebase/database';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameTable } from '../components/GameTable';
 import { VoiceControls } from '../components/VoiceControls';
 import { getFirebase, type FirebaseContext } from './firebase';
@@ -39,7 +40,9 @@ export default function OnlineFlow({
   const [initError, setInitError] = useState<string | null>(null);
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checkingRejoin, setCheckingRejoin] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
+  const checkedRejoinCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,19 +60,45 @@ export default function OnlineFlow({
     };
   }, []);
 
-  // Auto-rejoin if URL had ?room=CODE
+  // Auto-rejoin ONLY if user has a saved name AND is already a member of ?room=CODE (e.g. tab refresh)
   useEffect(() => {
     if (!fb || !initialRoomCode || activeCode) return;
-    setBusy(true);
-    joinRoom(fb.db, initialRoomCode, fb.uid, playerName)
-      .then((joinedCode) => {
-        setActiveCode(joinedCode);
-        updateRoomUrl(joinedCode);
+    if (checkedRejoinCodeRef.current === initialRoomCode) return;
+    checkedRejoinCodeRef.current = initialRoomCode;
+
+    const trimmedName = playerName.trim();
+    if (!trimmedName) {
+      // Force user to enter their name in RoomEntry first
+      return;
+    }
+
+    let cancelled = false;
+    setCheckingRejoin(true);
+    get(ref(fb.db, `rooms/${initialRoomCode}/members/${fb.uid}`))
+      .then((snap) => {
+        if (cancelled) return;
+        if (!snap.exists()) {
+          // New visitor via invite link -> let them confirm name and press Sertai in RoomEntry
+          return;
+        }
+        return joinRoom(fb.db, initialRoomCode, fb.uid, trimmedName).then((joinedCode) => {
+          if (cancelled) return;
+          setActiveCode(joinedCode);
+          updateRoomUrl(joinedCode);
+        });
       })
       .catch((err) => {
-        setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+        if (!cancelled) {
+          setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+        }
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        if (!cancelled) setCheckingRejoin(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [fb, initialRoomCode, activeCode, playerName]);
 
   const handleCreateRoom = useCallback(async () => {
@@ -120,7 +149,7 @@ export default function OnlineFlow({
     );
   }
 
-  if (!fb) {
+  if (!fb || checkingRejoin) {
     return (
       <div className="felt-surface min-h-[100dvh] w-full flex items-center justify-center text-emerald-100 font-bold text-sm">
         Menyambung ke pelayan...
@@ -196,6 +225,10 @@ function ActiveRoomView({
   }
 
   if (room.meta.status === 'playing' && room.view) {
+    const showSpectators = room.spectators.length > 0;
+    const showVoiceInvite = voice.otherVoicePeers > 0 && !voice.joined;
+    const hasBanner = room.hostOffline || showVoiceInvite || showSpectators;
+
     return (
       <GameTable
         view={room.view}
@@ -205,16 +238,17 @@ function ActiveRoomView({
         presence={room.presence}
         speakingIds={voice.speakingIds}
         voiceIds={voice.voiceIds}
+        exitLabel="Keluar Bilik"
         topBarExtra={<VoiceControls voice={voice} compact />}
         banner={
-          room.hostOffline || (voice.otherVoicePeers > 0 && !voice.joined) ? (
+          hasBanner ? (
             <div className="w-full shrink-0 flex flex-col">
               {room.hostOffline && (
                 <div className="w-full bg-amber-500/90 text-slate-950 text-[11px] font-black text-center py-1 px-3">
                   Host terputus sambungan — menunggu...
                 </div>
               )}
-              {voice.otherVoicePeers > 0 && !voice.joined && (
+              {showVoiceInvite && (
                 <div className="w-full bg-emerald-900/90 border-b border-emerald-300/30 text-emerald-50 text-[11px] font-bold px-3 py-1.5 flex items-center justify-between gap-2">
                   <span className="truncate">
                     🔊 Kawan sedang buka Suara — Sertai untuk dengar &amp; bercakap
@@ -229,6 +263,14 @@ function ActiveRoomView({
                   </button>
                 </div>
               )}
+              {showSpectators && (
+                <div className="w-full bg-emerald-950/85 border-b border-emerald-400/20 text-emerald-100/90 text-[10px] font-bold px-3 py-1 flex items-center justify-center gap-1.5 truncate">
+                  <span>
+                    👁️ Penonton ({room.spectators.length}):{' '}
+                    {room.spectators.map((s) => s.name).join(', ')}
+                  </span>
+                </div>
+              )}
             </div>
           ) : null
         }
@@ -240,6 +282,13 @@ function ActiveRoomView({
         onPlayAgain={() => {
           room.startOrRestartGame().catch(() => {});
         }}
+        onReturnToRoomLobby={
+          room.isHost
+            ? () => {
+                room.returnToLobby().catch(() => {});
+              }
+            : undefined
+        }
         onExit={handleExit}
       />
     );
@@ -256,6 +305,7 @@ function ActiveRoomView({
       onChangeBots={room.updateBots}
       onChangeTurnDirection={room.updateTurnDirection}
       onChangeBotDifficulty={room.updateBotDifficulty}
+      onChangeRandomSeats={room.updateRandomSeats}
       onStartGame={() => {
         room.startOrRestartGame().catch(() => {});
       }}

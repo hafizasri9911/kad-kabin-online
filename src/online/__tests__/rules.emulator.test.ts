@@ -1,10 +1,22 @@
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth';
-import { connectDatabaseEmulator, get, getDatabase, push, ref, set } from 'firebase/database';
+import { connectDatabaseEmulator, get, getDatabase, push, ref, remove, set } from 'firebase/database';
 import { afterAll, describe, expect, it } from 'vitest';
 import { BOT_PROFILES } from '../../engine/rules';
 import type { SeatInfo } from '../../engine/types';
-import { createRoom, joinRoom, kickMember, returnRoomToLobby, setBotCount, setRoomRandomSeats, startGame } from '../roomApi';
+import {
+  adminDeleteRoom,
+  createRoom,
+  joinRoom,
+  kickMember,
+  loginAdmin,
+  returnRoomToLobby,
+  sendEmojiReaction,
+  setBotCount,
+  setRoomRandomSeats,
+  setupInitialAdminPin,
+  startGame,
+} from '../roomApi';
 
 const hasEmulator = Boolean(process.env.FIREBASE_DATABASE_EMULATOR_HOST);
 
@@ -120,5 +132,39 @@ describe.skipIf(!hasEmulator)('Firebase RTDB Security Rules', () => {
     await expect(kickMember(host.db, code, spectatorUid)).resolves.toBeUndefined();
     const kickedSnap = await get(ref(host.db, `rooms/${code}/members/${spectatorUid}`));
     expect(kickedSnap.exists()).toBe(false);
+
+    // Room list directory is readable by signed-in users (without leaking hands/hostPrivate)
+    const listSnap = await get(ref(impostor.db, `roomList/${code}`));
+    expect(listSnap.exists()).toBe(true);
+    expect(listSnap.val().hostName).toBe('Ali');
+
+    // Emojis: member CAN write own emoji slot, CANNOT write another uid's slot; non-member CANNOT read/write
+    await expect(sendEmojiReaction(guest.db, code, guestUid, 'Budi', '🔥')).resolves.toBeUndefined();
+    await expect(
+      set(ref(guest.db, `rooms/${code}/emojis/${hostUid}`), { id: 'e1', uid: hostUid, name: 'Ali', emoji: '😂', ts: 1 })
+    ).rejects.toThrow();
+    await expect(get(ref(impostor.db, `rooms/${code}/emojis`))).rejects.toThrow();
+
+    // Admin PIN & Delete Rules: first setup succeeds, PIN cannot be read or overwritten,
+    // wrong PIN fails, non-admin (even Host!) cannot delete room, Admin CAN delete room
+    const adminApp = makeApp('test-admin');
+    const adminCred = await signInAnonymously(adminApp.auth);
+    const adminUid = adminCred.user.uid;
+
+    await expect(setupInitialAdminPin(adminApp.db, adminUid, '9988')).resolves.toBeUndefined();
+    await expect(get(ref(guest.db, 'adminConfig'))).rejects.toThrow();
+    await expect(get(ref(adminApp.db, 'adminConfig'))).rejects.toThrow();
+    await expect(set(ref(guest.db, 'adminConfig'), { pin: '1111' })).rejects.toThrow();
+    await expect(loginAdmin(guest.db, guestUid, '0000')).rejects.toThrow();
+
+    // Even room Host cannot permanently delete rooms/$code tree without Admin access
+    await expect(remove(ref(host.db, `rooms/${code}`))).rejects.toThrow();
+
+    // Admin CAN permanently delete rooms/$code and roomList/$code
+    await expect(adminDeleteRoom(adminApp.db, code)).resolves.toBeUndefined();
+    const deletedMetaSnap = await get(ref(adminApp.db, `rooms/${code}/meta`));
+    const deletedListSnap = await get(ref(adminApp.db, `roomList/${code}`));
+    expect(deletedMetaSnap.exists()).toBe(false);
+    expect(deletedListSnap.exists()).toBe(false);
   }, 20000);
 });

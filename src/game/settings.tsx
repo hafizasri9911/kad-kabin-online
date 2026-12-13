@@ -22,6 +22,11 @@ export const BOT_DIFFICULTY_OPTIONS: ReadonlyArray<{
   { id: 'hard', label: 'Hard', desc: 'Kira kad dibuang & cepat kosongkan bunga tunggal.' },
   { id: 'very_hard', label: 'Very Hard', desc: 'Ingat pemain yang sudah habis bunga untuk elak Kabin!!.' },
   { id: 'hardcore', label: 'Hardcore', desc: 'Kira kad penuh, perangkap pemain kad sikit & taktik kejam.' },
+  {
+    id: 'extreme_hardcore',
+    label: 'Extreme Hardcore',
+    desc: 'Baca rentak setiap pusingan, ingat kad dikutip, kira kebarangkalian & perangkap maut.',
+  },
 ];
 
 const CARD_BACK_KEY = 'kabin_card_back';

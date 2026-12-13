@@ -5,6 +5,7 @@ import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
 import { sound } from '../utils/sound';
 import { DealAnimation } from './DealAnimation';
+import { EmojiFloatingFeed, type EmojiBurst } from './EmojiReactions';
 import { GameOverOverlay } from './GameOverOverlay';
 import { OpponentsZone } from './OpponentsZone';
 import { PlayerHand } from './PlayerHand';
@@ -27,7 +28,9 @@ interface GameTableProps {
   presence?: Record<string, boolean>;
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
+  emojiBursts?: readonly EmojiBurst[];
   onPlayCard: (cardId: string) => void;
+  onSendEmoji?: (emoji: string) => void;
   onRequestTransfer?: (targetId: string, mode: TransferMode) => void;
   onRespondTransfer?: (accept: boolean) => void;
   onCancelTransfer?: () => void;
@@ -50,7 +53,9 @@ export function GameTable({
   presence,
   speakingIds,
   voiceIds,
+  emojiBursts = [],
   onPlayCard,
+  onSendEmoji,
   onRequestTransfer,
   onRespondTransfer,
   onCancelTransfer,
@@ -142,6 +147,14 @@ export function GameTable({
     setSelectedCardId((prev) => (prev === cardId ? null : cardId));
   };
 
+  const latestEmojiByUid = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const b of emojiBursts) {
+      map[b.uid] = b.emoji;
+    }
+    return map;
+  }, [emojiBursts]);
+
   const handlePlay = (cardId: string) => {
     setSelectedCardId(null);
     onPlayCard(cardId);
@@ -172,6 +185,7 @@ export function GameTable({
         presence={presence}
         speakingIds={speakingIds}
         voiceIds={voiceIds}
+        latestEmojiByUid={latestEmojiByUid}
         canInitiateTransfer={canInitiateTransfer}
         onSelectOpponent={(pid) => openTransferFor(pid)}
       />
@@ -186,7 +200,10 @@ export function GameTable({
         currentTurnPlayer={currentTurnPlayer}
         resolution={view.resolution}
         humanCanCut={humanCanCut}
+        onSendEmoji={onSendEmoji}
       />
+
+      <EmojiFloatingFeed bursts={emojiBursts} />
 
       {me ? (
         <PlayerHand

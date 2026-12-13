@@ -2,8 +2,29 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "adminConfig": {
+      ".read": false,
+      ".write": "auth != null && !data.exists() && newData.hasChildren(['pin']) && newData.child('pin').isString() && newData.child('pin').val().length >= 4 && newData.child('pin').val().length <= 32"
+    },
+    "adminStatus": {
+      ".read": "auth != null",
+      ".write": "auth != null && !data.exists() && newData.val() === true"
+    },
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('adminConfig/pin').exists() && newData.child('pin').val() === root.child('adminConfig/pin').val()))"
+      }
+    },
+    "roomList": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && (root.child('admins').child(auth.uid).exists() || (!data.exists() && newData.child('hostUid').val() === auth.uid) || data.child('hostUid').val() === auth.uid || (newData.exists() && data.exists() && root.child('rooms').child($code).child('members').child(auth.uid).exists() && newData.child('hostUid').val() === data.child('hostUid').val()))"
+      }
+    },
     "rooms": {
       "$code": {
+        ".write": "auth != null && !newData.exists() && root.child('admins').child(auth.uid).exists()",
         "meta": {
           ".read": "auth != null",
           ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() === auth.uid) || data.child('hostUid').val() === auth.uid)"
@@ -38,6 +59,12 @@
         "voice": {
           ".read": "auth != null && root.child('rooms').child($code).child('members').child(auth.uid).exists()",
           ".write": "auth != null && root.child('rooms').child($code).child('members').child(auth.uid).exists()"
+        },
+        "emojis": {
+          ".read": "auth != null && root.child('rooms').child($code).child('members').child(auth.uid).exists()",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($code).child('members').child(auth.uid).exists()"
+          }
         }
       }
     }

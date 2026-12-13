@@ -22,6 +22,28 @@ import { toPublicState } from './serialize';
 
 export type RoomStatus = 'lobby' | 'playing' | 'closed';
 
+export interface PublicRoomSummary {
+  code: string;
+  hostUid: string;
+  hostName: string;
+  status: RoomStatus;
+  humanCount: number;
+  botCount: number;
+  hostOnline: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EmojiPayload {
+  id: string;
+  uid: string;
+  name: string;
+  emoji: string;
+  ts: number;
+}
+
+const ADMIN_SESSION_PIN_KEY = 'kabin_admin_pin';
+
 export interface RoomMeta {
   hostUid: string;
   hostName: string;
@@ -198,8 +220,57 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
 
   await set(ref(db, `rooms/${code}/meta`), meta);
   await set(ref(db, `rooms/${code}/members/${uid}`), member);
+  await syncRoomListSummary(db, code, meta, { [uid]: member }).catch(() => {});
 
   return code;
+}
+
+export async function syncRoomListSummary(
+  db: Database,
+  code: string,
+  meta: RoomMeta,
+  members: Record<string, RoomMember>
+): Promise<void> {
+  if (meta.status === 'closed') {
+    await remove(ref(db, `roomList/${code}`)).catch(() => {});
+    return;
+  }
+
+  const deduped = dedupeRoomMembers(members, meta.hostUid);
+  const humanCount = Math.max(1, deduped.filter(([, m]) => m.online).length);
+  const hostOnline = members[meta.hostUid]?.online !== false;
+
+  const summary: PublicRoomSummary = {
+    code,
+    hostUid: meta.hostUid,
+    hostName: meta.hostName,
+    status: meta.status,
+    humanCount,
+    botCount: meta.botCount ?? 0,
+    hostOnline,
+    createdAt: meta.createdAt ?? Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  await set(ref(db, `roomList/${code}`), summary);
+}
+
+export function subscribeRoomList(
+  db: Database,
+  onRooms: (rooms: PublicRoomSummary[]) => void
+): () => void {
+  return onValue(ref(db, 'roomList'), (snap) => {
+    const val = (snap.val() ?? {}) as Record<string, PublicRoomSummary>;
+    const list = Object.entries(val)
+      .map(([code, r]) => ({ ...r, code: r.code || code }))
+      .filter((r) => r.status === 'lobby' || r.status === 'playing')
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+        if (a.hostOnline !== b.hostOnline) return a.hostOnline ? -1 : 1;
+        return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+      });
+    onRooms(list);
+  });
 }
 
 export async function joinRoom(
@@ -244,6 +315,10 @@ export async function joinRoom(
       patch.joinedAt = Date.now();
     }
     await update(ref(db, `rooms/${code}/members/${uid}`), patch);
+    await syncRoomListSummary(db, code, meta, {
+      ...members,
+      [uid]: { ...members[uid], ...patch },
+    }).catch(() => {});
     return code;
   }
 
@@ -285,6 +360,7 @@ export async function joinRoom(
   };
 
   await set(ref(db, `rooms/${code}/members/${uid}`), member);
+  await syncRoomListSummary(db, code, meta, { ...members, [uid]: member }).catch(() => {});
   return code;
 }
 
@@ -369,6 +445,21 @@ export async function leaveRoom(
   if (closeRoomIfHostInLobby) {
     try {
       await set(ref(db, `rooms/${code}/meta/status`), 'closed');
+      await remove(ref(db, `roomList/${code}`)).catch(() => {});
+    } catch {
+      // ignore
+    }
+  } else {
+    try {
+      const [metaSnap, memSnap] = await Promise.all([
+        get(ref(db, `rooms/${code}/meta`)),
+        get(ref(db, `rooms/${code}/members`)),
+      ]);
+      if (metaSnap.exists()) {
+        const nextMembers = { ...((memSnap.val() ?? {}) as Record<string, RoomMember>) };
+        delete nextMembers[uid];
+        await syncRoomListSummary(db, code, metaSnap.val() as RoomMeta, nextMembers);
+      }
     } catch {
       // ignore
     }
@@ -430,15 +521,123 @@ export async function startGame(
   const initial = createGameFromSeats(seats, customDeck, options);
   await publishGame(db, code, initial, version);
   await set(ref(db, `rooms/${code}/meta/status`), 'playing');
+  await update(ref(db, `roomList/${code}`), {
+    status: 'playing',
+    updatedAt: Date.now(),
+  }).catch(() => {});
   return initial;
 }
 
 export async function returnRoomToLobby(db: Database, code: string): Promise<void> {
   await set(ref(db, `rooms/${code}/meta/status`), 'lobby');
+  await update(ref(db, `roomList/${code}`), {
+    status: 'lobby',
+    updatedAt: Date.now(),
+  }).catch(() => {});
   await Promise.all([
     remove(ref(db, `rooms/${code}/state`)).catch(() => {}),
     remove(ref(db, `rooms/${code}/hostPrivate`)).catch(() => {}),
   ]);
+}
+
+export async function sendEmojiReaction(
+  db: Database,
+  code: string,
+  uid: string,
+  name: string,
+  emoji: string
+): Promise<void> {
+  const payload: EmojiPayload = {
+    id: `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    uid,
+    name: name.trim() || 'Pemain',
+    emoji,
+    ts: Date.now(),
+  };
+  await set(ref(db, `rooms/${code}/emojis/${uid}`), payload);
+}
+
+export function subscribeAdminInitialized(
+  db: Database,
+  onInitialized: (initialized: boolean) => void
+): () => void {
+  return onValue(ref(db, 'adminStatus'), (snap) => {
+    onInitialized(snap.val() === true);
+  });
+}
+
+export async function setupInitialAdminPin(
+  db: Database,
+  uid: string,
+  rawPin: string
+): Promise<void> {
+  const pin = rawPin.trim();
+  if (pin.length < 4 || pin.length > 32) {
+    throw new Error('PIN Admin mesti antara 4 hingga 32 aksara.');
+  }
+  await set(ref(db, 'adminConfig'), { pin });
+  await set(ref(db, 'adminStatus'), true).catch(() => {});
+  await set(ref(db, `admins/${uid}`), { pin, grantedAt: Date.now() });
+  try {
+    sessionStorage.setItem(ADMIN_SESSION_PIN_KEY, pin);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export async function loginAdmin(db: Database, uid: string, rawPin: string): Promise<void> {
+  const pin = rawPin.trim();
+  if (pin.length < 4) {
+    throw new Error('Sila masukkan PIN Admin yang sah.');
+  }
+  try {
+    await set(ref(db, `admins/${uid}`), { pin, grantedAt: Date.now() });
+    try {
+      sessionStorage.setItem(ADMIN_SESSION_PIN_KEY, pin);
+    } catch {
+      // ignore
+    }
+  } catch {
+    throw new Error('PIN Admin tidak sah.');
+  }
+}
+
+export async function logoutAdmin(db: Database, uid: string): Promise<void> {
+  try {
+    sessionStorage.removeItem(ADMIN_SESSION_PIN_KEY);
+  } catch {
+    // ignore
+  }
+  await remove(ref(db, `admins/${uid}`)).catch(() => {});
+}
+
+export async function checkIsAdmin(db: Database, uid: string): Promise<boolean> {
+  try {
+    const snap = await get(ref(db, `admins/${uid}`));
+    if (snap.exists()) return true;
+    let savedPin: string | null = null;
+    try {
+      savedPin = sessionStorage.getItem(ADMIN_SESSION_PIN_KEY);
+    } catch {
+      savedPin = null;
+    }
+    if (savedPin && savedPin.length >= 4) {
+      await set(ref(db, `admins/${uid}`), { pin: savedPin, grantedAt: Date.now() });
+      return true;
+    }
+  } catch {
+    // invalid cached PIN or unauthenticated
+  }
+  return false;
+}
+
+export async function adminDeleteRoom(db: Database, rawCode: string): Promise<void> {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    throw new Error('Kod bilik tidak sah.');
+  }
+  await remove(ref(db, `rooms/${code}`));
+  await remove(ref(db, `roomList/${code}`)).catch(() => {});
 }
 
 export async function sendAction(
@@ -509,9 +708,15 @@ export async function sendSurrender(db: Database, code: string, uid: string): Pr
   });
 }
 
-export function setupPresence(db: Database, code: string, uid: string): () => void {
+export function setupPresence(
+  db: Database,
+  code: string,
+  uid: string,
+  isHost = false
+): () => void {
   const connectedRef = ref(db, '.info/connected');
   const onlineRef = ref(db, `rooms/${code}/members/${uid}/online`);
+  const listHostOnlineRef = isHost ? ref(db, `roomList/${code}/hostOnline`) : null;
 
   const unsubscribe = onValue(connectedRef, (snap) => {
     if (snap.val() === true) {
@@ -519,11 +724,20 @@ export function setupPresence(db: Database, code: string, uid: string): () => vo
         .set(false)
         .then(() => set(onlineRef, true))
         .catch(() => {});
+      if (listHostOnlineRef) {
+        onDisconnect(listHostOnlineRef)
+          .set(false)
+          .then(() => set(listHostOnlineRef, true))
+          .catch(() => {});
+      }
     }
   });
 
   return () => {
     onDisconnect(onlineRef).cancel().catch(() => {});
+    if (listHostOnlineRef) {
+      onDisconnect(listHostOnlineRef).cancel().catch(() => {});
+    }
     unsubscribe();
   };
 }

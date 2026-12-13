@@ -154,6 +154,10 @@ class SoundManager {
     this.tone(293.66, 0.18, 'sawtooth', 0.07, 0, 261.63);
     this.tone(233.08, 0.28, 'sawtooth', 0.07, 0.16, 174.61);
   }
+
+  emoji(): void {
+    this.tone(680, 0.055, 'sine', 0.05, 0, 920);
+  }
 }
 
 export const sound = new SoundManager();

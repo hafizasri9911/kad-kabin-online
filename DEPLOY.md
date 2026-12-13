@@ -68,8 +68,9 @@ Ikuti langkah demi langkah di bawah untuk melancarkan permainan kad **Kabin** se
 
 ---
 
-## 6. Nota Penting & Had Teknikal
+## 6. Nota Penting, Admin Bilik & Had Teknikal
 
+- **Akses Admin Padam Bilik:** Di halaman **Main Dengan Kawan**, tekan butang **Admin** di penjuru kanan atas untuk menetapkan **PIN Admin** peribadi anda kali pertama (4–32 aksara). Selepas ditetapkan, PIN disimpan di `adminConfig/pin` (tidak boleh dibaca oleh pemain lain melalui Firebase Rules) dan hanya anda boleh memadam mana-mana bilik aktif. Jika terlupa PIN, anda boleh lihat atau tukar nilai `adminConfig/pin` di **Firebase Console > Realtime Database > Data**.
 - **Sembang suara perlukan HTTPS:** Pelayar telefon hanya membenarkan akses mikrofon pada laman HTTPS (berfungsi dengan baik di Vercel, tetapi tidak pada IP LAN `http://192.168.x.x` biasa).
 - **Rangkaian mudah alih ketat (NAT/Firewall):** Sesetengah rangkaian data mudah alih menyekat sambungan terus WebRTC (P2P). Jika kawan tidak dapat dengar suara antara satu sama lain, daftar pelayan **TURN** percuma (seperti Metered Open Relay atau Cloudflare Calls TURN) dan masukkan `VITE_TURN_URL`, `VITE_TURN_USERNAME`, serta `VITE_TURN_CREDENTIAL` di Vercel.
 - **Pelan Firebase Spark percuma sudah mencukupi** untuk bermain bersama rakan dan keluarga.

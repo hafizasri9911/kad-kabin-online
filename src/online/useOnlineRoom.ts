@@ -7,6 +7,7 @@ import {
   type Database,
 } from 'firebase/database';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { EmojiBurst } from '../components/EmojiReactions';
 import {
   BOT_PROFILES,
   cancelCardTransfer,
@@ -26,6 +27,7 @@ import type {
   TurnDirection,
 } from '../engine/types';
 import { useGameDriver } from '../game/useGameDriver';
+import { sound } from '../utils/sound';
 import {
   dedupeRoomMembers,
   findRedundantMemberIds,
@@ -34,6 +36,7 @@ import {
   publishGame,
   returnRoomToLobby,
   sendAction,
+  sendEmojiReaction,
   sendSurrender,
   sendTransferCancel,
   sendTransferRequest,
@@ -45,6 +48,8 @@ import {
   setupPresence,
   shuffleSeats,
   startGame,
+  syncRoomListSummary,
+  type EmojiPayload,
   type RoomMember,
   type RoomMeta,
 } from './roomApi';
@@ -107,11 +112,14 @@ export interface OnlineRoomHook {
   spectators: Array<{ id: string; name: string; avatarColor: string }>;
   view: GameState | null;
   presence: Record<string, boolean>;
+  emojiBursts: EmojiBurst[];
   handLocked: boolean;
   hostOffline: boolean;
   closedByHost: boolean;
   kickedByHost: boolean;
+  roomDeleted: boolean;
   playMyCard: (cardId: string) => void;
+  sendEmoji: (emoji: string) => void;
   requestTransfer: (targetId: string, mode: TransferMode) => void;
   respondTransfer: (accept: boolean) => void;
   cancelTransfer: () => void;
@@ -147,32 +155,54 @@ export function useOnlineRoom(
   const pendingActionVersionRef = useRef<number | null>(null);
   const [handLocked, setHandLocked] = useState(false);
   const [kickedByHost, setKickedByHost] = useState(false);
+  const [roomDeleted, setRoomDeleted] = useState(false);
+  const [emojiBursts, setEmojiBursts] = useState<EmojiBurst[]>([]);
+  const seenEmojiIdsRef = useRef<Set<string>>(new Set());
+  const emojiCooldownRef = useRef<number>(0);
+  const emojiLoadedRef = useRef(false);
   const wasMemberRef = useRef(false);
+  const hadMetaRef = useRef(false);
   const exitingRef = useRef(false);
 
   const isHost = meta?.hostUid === uid;
   const closedByHost = meta?.status === 'closed';
   const isMember = Boolean(members[uid]);
 
-  // Presence tracking (stopped if user was kicked or intentionally leaving)
+  // Presence tracking (stopped if user was kicked, deleted, or intentionally leaving)
   useEffect(() => {
-    if (!isMember || kickedByHost || exitingRef.current) return;
-    return setupPresence(db, code, uid);
-  }, [db, code, uid, isMember, kickedByHost]);
+    if (!isMember || kickedByHost || roomDeleted || exitingRef.current) return;
+    return setupPresence(db, code, uid, isHost);
+  }, [db, code, uid, isMember, isHost, kickedByHost, roomDeleted]);
 
-  // Subscribe to meta & members (also detects if current user was kicked by host)
+  // Subscribe to meta & members (also detects kicked user or Admin-deleted room)
   const metaStatusRef = useRef(meta?.status);
   metaStatusRef.current = meta?.status;
 
   useEffect(() => {
+    hadMetaRef.current = false;
+    setRoomDeleted(false);
+
     const unsubMeta = onValue(ref(db, `rooms/${code}/meta`), (snap) => {
-      setMeta(snap.exists() ? (snap.val() as RoomMeta) : null);
+      if (snap.exists()) {
+        hadMetaRef.current = true;
+        setMeta(snap.val() as RoomMeta);
+      } else {
+        setMeta(null);
+        if (!exitingRef.current) {
+          setRoomDeleted(true);
+        }
+      }
     });
     const unsubMembers = onValue(ref(db, `rooms/${code}/members`), (snap) => {
       const val = (snap.val() ?? {}) as Record<string, RoomMember>;
       if (val[uid]) {
         wasMemberRef.current = true;
-      } else if (wasMemberRef.current && !exitingRef.current && metaStatusRef.current !== 'closed') {
+      } else if (
+        wasMemberRef.current &&
+        !exitingRef.current &&
+        metaStatusRef.current !== 'closed' &&
+        hadMetaRef.current
+      ) {
         setKickedByHost(true);
       }
       setMembers(val);
@@ -182,6 +212,48 @@ export function useOnlineRoom(
       unsubMembers();
     };
   }, [db, code, uid]);
+
+  // Subscribe to live emoji reactions inside room
+  useEffect(() => {
+    if (!isMember) return;
+    emojiLoadedRef.current = false;
+    seenEmojiIdsRef.current.clear();
+
+    const unsubEmojis = onValue(ref(db, `rooms/${code}/emojis`), (snap) => {
+      const val = (snap.val() ?? {}) as Record<string, EmojiPayload>;
+      const now = Date.now();
+      const firstLoad = !emojiLoadedRef.current;
+      emojiLoadedRef.current = true;
+
+      for (const payload of Object.values(val)) {
+        if (!payload?.id || !payload.emoji) continue;
+        if (seenEmojiIdsRef.current.has(payload.id)) continue;
+        seenEmojiIdsRef.current.add(payload.id);
+
+        if (firstLoad && now - (payload.ts ?? 0) > 4000) {
+          continue;
+        }
+        if (now - (payload.ts ?? 0) > 8000) {
+          continue;
+        }
+
+        sound.emoji();
+        const burst: EmojiBurst = {
+          id: payload.id,
+          uid: payload.uid,
+          name: payload.name,
+          emoji: payload.emoji,
+          ts: payload.ts,
+        };
+        setEmojiBursts((prev) => [...prev.slice(-6), burst]);
+        window.setTimeout(() => {
+          setEmojiBursts((prev) => prev.filter((b) => b.id !== burst.id));
+        }, 2600);
+      }
+    });
+
+    return () => unsubEmojis();
+  }, [db, code, isMember]);
 
   // Subscribe to public state and private hand once we are a member
   useEffect(() => {
@@ -367,14 +439,35 @@ export function useOnlineRoom(
       }
       if (player.id !== uid) {
         const mem = membersRef.current[player.id];
-        if (!mem || mem.online !== true) {
-          return 12000;
+        // Player left or kicked -> take over immediately instead of stalling 12s!
+        if (!mem) {
+          return 900;
+        }
+        if (mem.online !== true) {
+          return 10000;
         }
       }
       return null;
     },
     [uid]
   );
+
+  // Host: cancel pending transfer quickly if target human player has left the room
+  useEffect(() => {
+    if (!isHost || !hostState?.pendingTransfer) return;
+    const pending = hostState.pendingTransfer;
+    const targetPlayer = hostState.players.find((p) => p.id === pending.targetId);
+    if (!targetPlayer?.isHuman) return;
+    if (members[targetPlayer.id]) return;
+
+    const timer = window.setTimeout(() => {
+      setHostState((prev) => {
+        if (!prev || prev.pendingTransfer?.id !== pending.id) return prev;
+        return cancelCardTransfer(prev, 'timeout');
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [isHost, hostState?.pendingTransfer, hostState?.players, members]);
 
   const resolveDelay = useCallback((res: RoundResolution): number => {
     return res.type === 'cut' ? 1500 : 1150;
@@ -553,6 +646,23 @@ export function useOnlineRoom(
     return () => window.clearTimeout(timer);
   }, [db, code, isHost, meta, members, hostState]);
 
+  // Host: keep public /roomList summary synced with latest member count & settings
+  useEffect(() => {
+    if (!isHost || !meta || meta.status === 'closed' || Object.keys(members).length === 0) return;
+    syncRoomListSummary(db, code, meta, members).catch(() => {});
+  }, [db, code, isHost, meta, members]);
+
+  const sendEmoji = useCallback(
+    (emoji: string) => {
+      const now = Date.now();
+      if (now - emojiCooldownRef.current < 450) return;
+      emojiCooldownRef.current = now;
+      const myName = membersRef.current[uid]?.name ?? meta?.hostName ?? 'Pemain';
+      sendEmojiReaction(db, code, uid, myName, emoji).catch(() => {});
+    },
+    [db, code, uid, meta?.hostName]
+  );
+
   const startOrRestartGame = useCallback(async () => {
     if (!isHost || !meta) return;
     const deduped = dedupeRoomMembers(members, meta.hostUid);
@@ -639,11 +749,14 @@ export function useOnlineRoom(
     spectators,
     view,
     presence,
+    emojiBursts,
     handLocked,
     hostOffline,
     closedByHost,
     kickedByHost,
+    roomDeleted,
     playMyCard,
+    sendEmoji,
     requestTransfer,
     respondTransfer,
     cancelTransfer,

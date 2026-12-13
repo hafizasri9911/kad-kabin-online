@@ -160,6 +160,8 @@ export default function OnlineFlow({
   if (!activeCode) {
     return (
       <RoomEntry
+        db={fb.db}
+        uid={fb.uid}
         playerName={playerName}
         initialCode={initialRoomCode ?? ''}
         busy={busy}
@@ -186,6 +188,11 @@ export default function OnlineFlow({
         setActiveCode(null);
         setEntryError('Anda telah dikeluarkan dari bilik oleh hos.');
       }}
+      onRoomDeleted={() => {
+        updateRoomUrl(null);
+        setActiveCode(null);
+        setEntryError('Bilik telah dipadam atau tidak lagi wujud.');
+      }}
       onLeaveToEntry={() => {
         updateRoomUrl(null);
         setActiveCode(null);
@@ -199,33 +206,43 @@ function ActiveRoomView({
   code,
   onClosedByHost,
   onKickedByHost,
+  onRoomDeleted,
   onLeaveToEntry,
 }: {
   fb: FirebaseContext;
   code: string;
   onClosedByHost: () => void;
   onKickedByHost: () => void;
+  onRoomDeleted: () => void;
   onLeaveToEntry: () => void;
 }) {
   const room = useOnlineRoom(fb.db, code, fb.uid);
   const voice = useVoiceChat(fb.db, code, fb.uid);
+  const { leave: leaveVoice } = voice;
 
   useEffect(() => {
     if (room.closedByHost) {
-      voice.leave().catch(() => {});
+      leaveVoice().catch(() => {});
       onClosedByHost();
     }
-  }, [room.closedByHost, onClosedByHost, voice]);
+  }, [room.closedByHost, onClosedByHost, leaveVoice]);
 
   useEffect(() => {
     if (room.kickedByHost) {
-      voice.leave().catch(() => {});
+      leaveVoice().catch(() => {});
       onKickedByHost();
     }
-  }, [room.kickedByHost, onKickedByHost, voice]);
+  }, [room.kickedByHost, onKickedByHost, leaveVoice]);
+
+  useEffect(() => {
+    if (room.roomDeleted) {
+      leaveVoice().catch(() => {});
+      onRoomDeleted();
+    }
+  }, [room.roomDeleted, onRoomDeleted, leaveVoice]);
 
   const handleExit = async () => {
-    await voice.leave().catch(() => {});
+    await leaveVoice().catch(() => {});
     await room.exitRoom();
     onLeaveToEntry();
   };
@@ -252,6 +269,8 @@ function ActiveRoomView({
         presence={room.presence}
         speakingIds={voice.speakingIds}
         voiceIds={voice.voiceIds}
+        emojiBursts={room.emojiBursts}
+        onSendEmoji={room.sendEmoji}
         exitLabel="Keluar Bilik"
         topBarExtra={<VoiceControls voice={voice} compact />}
         banner={
@@ -316,6 +335,8 @@ function ActiveRoomView({
       members={room.members}
       isHost={room.isHost}
       voice={voice}
+      emojiBursts={room.emojiBursts}
+      onSendEmoji={room.sendEmoji}
       onChangeBots={room.updateBots}
       onChangeTurnDirection={room.updateTurnDirection}
       onChangeBotDifficulty={room.updateBotDifficulty}

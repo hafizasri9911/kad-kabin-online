@@ -74,7 +74,13 @@ export interface LogEntry {
 
 export type TurnDirection = 'kanan' | 'kiri';
 
-export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'very_hard' | 'hardcore';
+export type BotDifficulty =
+  | 'easy'
+  | 'medium'
+  | 'hard'
+  | 'very_hard'
+  | 'hardcore'
+  | 'extreme_hardcore';
 
 export type GamePhase = 'playing' | 'round_resolving' | 'game_over';
 
@@ -92,6 +98,7 @@ export interface GameState {
   expectedTurnPlayerIds: string[];
   discardPile: Card[];
   knownVoidSuits: Record<string, Suit[]>;
+  knownHeldCards?: Record<string, string[]>;
   resolution: RoundResolution | null;
   pendingTransfer: PendingTransfer | null;
   safeCounter: number;

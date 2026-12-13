@@ -23,6 +23,7 @@ interface OpponentsZoneProps {
   presence?: Record<string, boolean>;
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
+  latestEmojiByUid?: Record<string, string>;
   canInitiateTransfer?: boolean;
   onSelectOpponent?: (playerId: string) => void;
 }
@@ -43,6 +44,7 @@ export function OpponentsZone({
   presence,
   speakingIds,
   voiceIds,
+  latestEmojiByUid,
   canInitiateTransfer = false,
   onSelectOpponent,
 }: OpponentsZoneProps) {
@@ -197,6 +199,16 @@ export function OpponentsZone({
               {isPickingUp && resolution?.type === 'cut' && (
                 <span className="absolute -top-2 -right-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black shadow">
                   +{resolution.pickupCount}
+                </span>
+              )}
+
+              {/* Live Emoji Reaction Pop */}
+              {latestEmojiByUid?.[opp.id] && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-3 -left-1 z-30 text-lg leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)] animate-bounce"
+                >
+                  {latestEmojiByUid[opp.id]}
                 </span>
               )}
             </>

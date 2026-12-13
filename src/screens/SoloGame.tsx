@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { EmojiBurst } from '../components/EmojiReactions';
 import { GameTable } from '../components/GameTable';
+import { sound } from '../utils/sound';
 import {
   cancelCardTransfer,
   createInitialGameState,
@@ -33,6 +35,48 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
   );
   const [fastBotSpeed, setFastBotSpeed] = useState(false);
   const [dealPaused, setDealPaused] = useState(true);
+  const [emojiBursts, setEmojiBursts] = useState<EmojiBurst[]>([]);
+  const lastReactLogIdRef = useRef<string | null>(null);
+
+  const pushEmojiBurst = useCallback((uid: string, name: string, emoji: string) => {
+    const id = `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    sound.emoji();
+    setEmojiBursts((prev) => [...prev.slice(-6), { id, uid, name, emoji, ts: Date.now() }]);
+    window.setTimeout(() => {
+      setEmojiBursts((prev) => prev.filter((b) => b.id !== id));
+    }, 2600);
+  }, []);
+
+  const handleSendEmoji = useCallback(
+    (emoji: string) => {
+      pushEmojiBurst(HUMAN_ID, playerName.trim() || 'Anda', emoji);
+    },
+    [pushEmojiBurst, playerName]
+  );
+
+  // Bot playful emoji reactions on KABIN!! cuts
+  useEffect(() => {
+    if (!state || state.phase !== 'round_resolving' || state.resolution?.type !== 'cut') return;
+    const res = state.resolution;
+    const lastId = state.logs[state.logs.length - 1]?.id ?? null;
+    if (!lastId || lastId === lastReactLogIdRef.current) return;
+    lastReactLogIdRef.current = lastId;
+
+    const cutter = state.players.find((p) => p.id === res.cutterId);
+    const victim = state.players.find((p) => p.id === res.pickupPlayerId);
+    const reactor =
+      victim && !victim.isHuman && Math.random() < 0.6
+        ? { player: victim, emoji: Math.random() < 0.5 ? '😭' : '💀' }
+        : cutter && !cutter.isHuman && Math.random() < 0.55
+          ? { player: cutter, emoji: Math.random() < 0.5 ? '🔥' : '😂' }
+          : null;
+
+    if (!reactor) return;
+    const t = window.setTimeout(() => {
+      pushEmojiBurst(reactor.player.id, reactor.player.name, reactor.emoji);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [state, pushEmojiBurst]);
 
   // Pause driver for 1500ms at the start of each new game while DealAnimation runs
   useEffect(() => {
@@ -137,6 +181,8 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
       myId={HUMAN_ID}
       canRestart
       fastBotSpeed={fastBotSpeed}
+      emojiBursts={emojiBursts}
+      onSendEmoji={handleSendEmoji}
       onPlayCard={handlePlayCard}
       onRequestTransfer={handleRequestTransfer}
       onRespondTransfer={handleRespondTransfer}

@@ -17,6 +17,7 @@ import {
   Shuffle,
   UserMinus,
 } from 'lucide-react';
+import { EmojiFloatingFeed, EmojiPickerButton, type EmojiBurst } from '../components/EmojiReactions';
 import { VoiceControls } from '../components/VoiceControls';
 import type { BotDifficulty, TurnDirection } from '../engine/types';
 import { BOT_DIFFICULTY_OPTIONS } from '../game/settings';
@@ -30,6 +31,8 @@ interface RoomLobbyProps {
   members: Record<string, RoomMember>;
   isHost: boolean;
   voice: VoiceChatState;
+  emojiBursts?: readonly EmojiBurst[];
+  onSendEmoji?: (emoji: string) => void;
   onChangeBots: (count: number) => void;
   onChangeTurnDirection: (dir: TurnDirection) => void;
   onChangeBotDifficulty: (diff: BotDifficulty) => void;
@@ -46,6 +49,8 @@ export function RoomLobby({
   members,
   isHost,
   voice,
+  emojiBursts = [],
+  onSendEmoji,
   onChangeBots,
   onChangeTurnDirection,
   onChangeBotDifficulty,
@@ -73,6 +78,11 @@ export function RoomLobby({
   const randomSeats = meta.randomSeats ?? true;
   const botDiffLabel =
     BOT_DIFFICULTY_OPTIONS.find((o) => o.id === botDifficulty)?.label ?? 'Medium';
+
+  const latestEmojiByUid: Record<string, string> = {};
+  for (const burst of emojiBursts) {
+    latestEmojiByUid[burst.uid] = burst.emoji;
+  }
 
   const handleCopy = async () => {
     try {
@@ -179,13 +189,18 @@ export function RoomLobby({
 
         {/* Members List */}
         <div className="rounded-3xl bg-emerald-950/75 backdrop-blur-md border border-emerald-300/20 p-4 shadow-xl space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-emerald-200/80">
               Pemain Dalam Bilik ({memberList.length})
             </h2>
-            <span className="text-[11px] font-bold text-amber-300">
-              Jumlah pemain: {totalPlayers}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-amber-300">
+                Jumlah: {totalPlayers}
+              </span>
+              {onSendEmoji && (
+                <EmojiPickerButton onSend={onSendEmoji} align="right" />
+              )}
+            </div>
           </div>
 
           <div className="space-y-2 max-h-56 overflow-y-auto">
@@ -201,16 +216,26 @@ export function RoomLobby({
                   className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-emerald-900/45 border border-emerald-400/15"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      style={{ backgroundColor: m.avatarColor }}
-                      className={[
-                        'w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950 shrink-0',
-                        isSpeaking
-                          ? 'ring-2 ring-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] animate-pulse'
-                          : '',
-                      ].join(' ')}
-                    >
-                      {m.name.charAt(0).toUpperCase()}
+                    <div className="relative shrink-0">
+                      <div
+                        style={{ backgroundColor: m.avatarColor }}
+                        className={[
+                          'w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950',
+                          isSpeaking
+                            ? 'ring-2 ring-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] animate-pulse'
+                            : '',
+                        ].join(' ')}
+                      >
+                        {m.name.charAt(0).toUpperCase()}
+                      </div>
+                      {latestEmojiByUid[id] && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-2.5 -left-1.5 z-20 text-base leading-none drop-shadow animate-bounce"
+                        >
+                          {latestEmojiByUid[id]}
+                        </span>
+                      )}
                     </div>
 
                     <div className="min-w-0">
@@ -373,7 +398,7 @@ export function RoomLobby({
                   <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/75 px-0.5">
                     Tahap Bot AI
                   </p>
-                  <div className="grid grid-cols-5 gap-1">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {BOT_DIFFICULTY_OPTIONS.map((opt) => {
                       const active = botDifficulty === opt.id;
                       return (
@@ -424,6 +449,8 @@ export function RoomLobby({
       <div className="text-[11px] text-emerald-200/50 text-center">
         Tekan &ldquo;Suara&rdquo; di atas untuk berbual dengan kawan-kawan.
       </div>
+
+      <EmojiFloatingFeed bursts={emojiBursts} />
     </div>
   );
 }

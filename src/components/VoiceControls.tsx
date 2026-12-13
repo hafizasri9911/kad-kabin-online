@@ -106,13 +106,13 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
         onClick={() => voice.toggleLoudspeaker().catch(() => {})}
         aria-label={
           voice.forceLoudspeaker
-            ? 'Mod Paksa Loudspeaker aktif (tekan untuk mod biasa)'
-            : 'Paksa Loudspeaker (tekan jika suara keluar di speaker telinga)'
+            ? 'Speaker Anti-Echo Aktif (tekan untuk mod Earphone/Biasa)'
+            : 'Mod Earphone/Biasa (tekan untuk Speaker Anti-Echo)'
         }
         title={
           voice.forceLoudspeaker
-            ? 'Mod Loudspeaker Aktif'
-            : 'Paksa Loudspeaker (jika suara di speaker telinga)'
+            ? 'Speaker Anti-Echo Aktif (tekan untuk mod Earphone/Biasa)'
+            : 'Mod Earphone/Biasa (tekan untuk Speaker Anti-Echo)'
         }
         className={[
           'rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer disabled:opacity-50',

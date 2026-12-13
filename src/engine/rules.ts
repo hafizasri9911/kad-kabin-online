@@ -65,6 +65,47 @@ function removeSuitsFromVoid(
   return { ...voids, [playerId]: remaining };
 }
 
+function addKnownHeldCards(
+  map: Record<string, string[]>,
+  playerId: string,
+  cards: readonly Card[]
+): Record<string, string[]> {
+  if (cards.length === 0) return map;
+  const existing = new Set(map[playerId] ?? []);
+  for (const c of cards) existing.add(c.id);
+  return { ...map, [playerId]: Array.from(existing) };
+}
+
+function removeKnownHeldCard(
+  map: Record<string, string[]>,
+  playerId: string,
+  cardId: string
+): Record<string, string[]> {
+  const existing = map[playerId];
+  if (!existing || !existing.includes(cardId)) return map;
+  const remaining = existing.filter((id) => id !== cardId);
+  if (remaining.length === 0) {
+    const copy = { ...map };
+    delete copy[playerId];
+    return copy;
+  }
+  return { ...map, [playerId]: remaining };
+}
+
+function transferKnownHeldCards(
+  map: Record<string, string[]>,
+  fromId: string,
+  toId: string
+): Record<string, string[]> {
+  const moved = map[fromId];
+  if (!moved || moved.length === 0) return map;
+  const copy: Record<string, string[]> = { ...map };
+  delete copy[fromId];
+  const merged = new Set([...(copy[toId] ?? []), ...moved]);
+  copy[toId] = Array.from(merged);
+  return copy;
+}
+
 export function getNextActivePlayerIndex(
   players: readonly Player[],
   fromIndex: number,
@@ -148,6 +189,7 @@ export function createGameFromSeats(
     expectedTurnPlayerIds,
     discardPile: [],
     knownVoidSuits: {},
+    knownHeldCards: {},
     resolution: null,
     pendingTransfer: null,
     safeCounter: 0,
@@ -287,6 +329,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
     isCut || isOffSuitRound1
       ? addVoidSuit(state.knownVoidSuits ?? {}, playerId, leadSuit)
       : state.knownVoidSuits ?? {};
+  const knownHeldCards = removeKnownHeldCard(state.knownHeldCards ?? {}, playerId, cardId);
 
   if (isCut) {
     const highestLeadPlay = getHighestLeadPlay(updatedTable, leadSuit);
@@ -310,6 +353,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       leadSuit,
       tableCards: updatedTable,
       knownVoidSuits,
+      knownHeldCards,
       phase: 'round_resolving',
       totalCuts: state.totalCuts + 1,
       resolution: {
@@ -361,6 +405,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       leadSuit,
       tableCards: updatedTable,
       knownVoidSuits,
+      knownHeldCards,
       phase: 'round_resolving',
       resolution: {
         type: isRound1 ? 'round1_burn' : 'clean',
@@ -381,6 +426,7 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
     leadSuit,
     tableCards: updatedTable,
     knownVoidSuits,
+    knownHeldCards,
     currentTurnIndex: nextTurnIndex,
     logs: logs.slice(-80),
   };
@@ -398,6 +444,7 @@ export function resolveRound(state: GameState): GameState {
 
   let nextLeaderId: string;
   let knownVoidSuits = state.knownVoidSuits ?? {};
+  let knownHeldCards = state.knownHeldCards ?? {};
 
   if (state.resolution.type === 'cut') {
     const pickupId = state.resolution.pickupPlayerId;
@@ -408,6 +455,7 @@ export function resolveRound(state: GameState): GameState {
       p.id === pickupId ? { ...p, hand: sortHand([...p.hand, ...pickedCards]) } : p
     );
     knownVoidSuits = removeSuitsFromVoid(knownVoidSuits, pickupId, pickedCards);
+    knownHeldCards = addKnownHeldCards(knownHeldCards, pickupId, pickedCards);
     nextLeaderId = pickupId;
   } else {
     discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
@@ -463,6 +511,7 @@ export function resolveRound(state: GameState): GameState {
       expectedTurnPlayerIds: [],
       discardPile,
       knownVoidSuits,
+      knownHeldCards,
       resolution: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -492,6 +541,7 @@ export function resolveRound(state: GameState): GameState {
     expectedTurnPlayerIds,
     discardPile,
     knownVoidSuits,
+    knownHeldCards,
     resolution: null,
     safeCounter,
     logs: logs.slice(-80),
@@ -617,6 +667,11 @@ export function respondCardTransfer(
   });
 
   const knownVoidSuits = removeSuitsFromVoid(state.knownVoidSuits ?? {}, receiver.id, movedCards);
+  const knownHeldCards = transferKnownHeldCards(
+    state.knownHeldCards ?? {},
+    giver.id,
+    receiver.id
+  );
 
   const logs = [
     ...state.logs,
@@ -643,6 +698,7 @@ export function respondCardTransfer(
       ...state,
       players,
       knownVoidSuits,
+      knownHeldCards,
       pendingTransfer: null,
       logs: logs.slice(-80),
     };
@@ -689,6 +745,7 @@ export function respondCardTransfer(
       expectedTurnPlayerIds: [],
       discardPile,
       knownVoidSuits,
+      knownHeldCards,
       resolution: null,
       pendingTransfer: null,
       safeCounter,
@@ -722,6 +779,7 @@ export function respondCardTransfer(
       currentTurnIndex: nextLeaderIndex,
       expectedTurnPlayerIds: getTurnOrderIds(players, nextLeaderIndex, direction),
       knownVoidSuits,
+      knownHeldCards,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -735,6 +793,7 @@ export function respondCardTransfer(
       ...state,
       players,
       knownVoidSuits,
+      knownHeldCards,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -771,6 +830,7 @@ export function respondCardTransfer(
         discardedCount: state.tableCards.length,
       },
       knownVoidSuits,
+      knownHeldCards,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -786,6 +846,7 @@ export function respondCardTransfer(
     expectedTurnPlayerIds: newExpected,
     currentTurnIndex: nextTurnIndex,
     knownVoidSuits,
+    knownHeldCards,
     pendingTransfer: null,
     safeCounter,
     logs: logs.slice(-80),

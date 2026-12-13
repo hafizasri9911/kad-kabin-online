@@ -4,6 +4,7 @@ import { isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
 import { getHighestLeadPlay } from '../engine/rules';
 import type { GamePhase, Player, RoundResolution, Suit, TablePlay } from '../engine/types';
 import { CardBack } from './CardBack';
+import { EmojiPickerButton } from './EmojiReactions';
 import { FlipCard } from './FlipCard';
 import { getOpponentsInSeatOrder } from './OpponentsZone';
 import { PlayingCard } from './PlayingCard';
@@ -18,6 +19,7 @@ interface TableArenaProps {
   currentTurnPlayer: Player | null;
   resolution: RoundResolution | null;
   humanCanCut: boolean;
+  onSendEmoji?: (emoji: string) => void;
 }
 
 export function TableArena({
@@ -30,6 +32,7 @@ export function TableArena({
   currentTurnPlayer,
   resolution,
   humanCanCut,
+  onSendEmoji,
 }: TableArenaProps) {
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const opponents = getOpponentsInSeatOrder(players, myId);
@@ -245,6 +248,13 @@ export function TableArena({
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Quick Emoji Picker */}
+        {onSendEmoji && (
+          <div className="absolute bottom-2.5 right-2.5 z-20">
+            <EmojiPickerButton compact onSend={onSendEmoji} align="right" />
+          </div>
+        )}
       </div>
     </section>
   );

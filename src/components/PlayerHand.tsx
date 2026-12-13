@@ -111,8 +111,6 @@ export function PlayerHand({
       hintText = 'Pilih sebarang kad untuk mula pusingan';
     } else if (me.hand.some((c) => c.suit === state.leadSuit)) {
       hintText = `Ikut bunga ${SUIT_LABEL_MS[state.leadSuit]} ${SUIT_SYMBOL[state.leadSuit]}`;
-    } else if (state.roundNumber === 1) {
-      hintText = 'Tiada Spade — buang mana-mana kad (selamat)';
     } else {
       hintText = 'Tiada bunga sama — pilih kad untuk KABIN!!';
     }

@@ -58,10 +58,10 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
 
               <div>
                 <h3 className="font-extrabold text-amber-300 text-xs uppercase tracking-wider mb-1">
-                  2. Pusingan 1 (Pusingan Selamat)
+                  2. Pusingan 1 (Mula Sakk Spade)
                 </h3>
                 <p>
-                  Pemegang <span className="font-bold text-white">Sakk Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah yang dipilih (<span className="font-bold text-white">Mula Kanan ↺</span> atau <span className="font-bold text-white">Mula Kiri ↻</span>) dengan kad Spade jika ada. Jika tiada Spade, pemain boleh membuang bunga lain — <span className="font-bold text-emerald-300">tiada Kabin!!/kutipan berlaku pada Pusingan 1</span>. Semua kad dibuang dan pemegang Sakk Spade mengetuai Pusingan 2.
+                  Pemegang <span className="font-bold text-white">Sakk Spade (A♠)</span> WAJIB memulakan Pusingan 1 dengan meletakkan A♠. Pemain lain mengikut arah yang dipilih (<span className="font-bold text-white">Mula Kanan ↺</span> atau <span className="font-bold text-white">Mula Kiri ↻</span>) dengan kad Spade jika ada. Jika tiada Spade, pemain boleh terus membuat <span className="font-bold text-rose-300">KABIN!!</span> (pemegang A♠ wajib mengutip semua kad di meja). Jika semua mengikut Spade, kad dibuang dan pemegang Sakk Spade mengetuai Pusingan 2.
                 </p>
               </div>
 
@@ -79,7 +79,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                   4. &ldquo;KABIN!!&rdquo; (Kutip Semua Kad)
                 </h3>
                 <p>
-                  Mulai Pusingan 2, jika seorang pemain TIADA kad bunga semasa, dia boleh meletakkan sebarang kad bunga lain untuk <span className="font-bold text-rose-300">KABIN!!</span>. Pusingan berhenti serta-merta! Pemain yang meletakkan <span className="font-bold text-white">kad bunga semasa paling tinggi</span> di atas meja wajib mengutip SEMUA kad di atas meja (termasuk kad pemotong) dan memulakan pusingan seterusnya.
+                  Dari Pusingan 1 lagi, jika seorang pemain TIADA kad bunga semasa, dia boleh meletakkan sebarang kad bunga lain untuk <span className="font-bold text-rose-300">KABIN!!</span>. Pusingan berhenti serta-merta! Pemain yang meletakkan <span className="font-bold text-white">kad bunga semasa paling tinggi</span> di atas meja wajib mengutip SEMUA kad di atas meja (termasuk kad pemotong) dan memulakan pusingan seterusnya.
                 </p>
               </div>
 

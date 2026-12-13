@@ -73,7 +73,9 @@ export function GameOverOverlay({
             {isSpectator
               ? `${kabinPlayer?.name ?? 'Pemain'} KALAH! Anda sudah berada dalam bilik & akan ikut bermain selepas ini.`
               : kabinPlayer
-                ? `${kabinPlayer.name} ialah pemain terakhir memegang kad (${kabinPlayer.hand.length} kad).`
+                ? kabinPlayer.hand.length > 0
+                  ? `${kabinPlayer.name} ialah pemain terakhir memegang kad (${kabinPlayer.hand.length} kad).`
+                  : `${kabinPlayer.name} ialah pemain terakhir menamatkan giliran.`
                 : 'Permainan tamat.'}
           </p>
 
@@ -155,42 +157,77 @@ export function GameOverOverlay({
         </div>
 
         {/* Actions */}
-        <div className="p-4 pt-2 border-t border-emerald-400/15 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={onBackToLobby}
-            className="h-11 px-3 rounded-xl bg-emerald-900/70 hover:bg-emerald-800/80 border border-emerald-400/20 text-emerald-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Home className="w-4 h-4" />
-            <span>{exitLabel}</span>
-          </button>
+        {canRestart && onReturnToRoomLobby && onPlayAgain ? (
+          <div className="p-4 pt-2 border-t border-emerald-400/15 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onReturnToRoomLobby}
+                className="h-11 px-3 rounded-xl bg-emerald-800/85 hover:bg-emerald-700 border border-emerald-300/35 text-emerald-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <DoorOpen className="w-4 h-4 shrink-0" />
+                <span>Kembali ke Lobi Bilik</span>
+              </button>
 
-          {canRestart && onReturnToRoomLobby && (
-            <button
-              type="button"
-              onClick={onReturnToRoomLobby}
-              className="h-11 px-3 rounded-xl bg-emerald-800/80 hover:bg-emerald-700 border border-emerald-300/30 text-emerald-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <DoorOpen className="w-4 h-4" />
-              <span>Lobi Bilik</span>
-            </button>
-          )}
-
-          {canRestart && onPlayAgain ? (
-            <button
-              type="button"
-              onClick={onPlayAgain}
-              className="flex-1 min-w-[140px] h-11 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Main Semula</span>
-            </button>
-          ) : (
-            <div className="flex-1 min-w-[160px] h-11 rounded-xl bg-emerald-900/40 border border-emerald-400/15 text-emerald-200/80 font-semibold text-xs flex items-center justify-center px-3 text-center">
-              Menunggu host mulakan semula...
+              <button
+                type="button"
+                onClick={onPlayAgain}
+                className="h-11 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Main Semula</span>
+              </button>
             </div>
-          )}
-        </div>
+
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              className="w-full py-1.5 text-[11px] font-semibold text-emerald-200/70 hover:text-rose-200 transition cursor-pointer"
+            >
+              Keluar dari Bilik Ini
+            </button>
+          </div>
+        ) : !canRestart && exitLabel === 'Keluar Bilik' ? (
+          <div className="p-4 pt-2 border-t border-emerald-400/15 flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-[180px] min-h-[2.75rem] py-1.5 px-3 rounded-xl bg-emerald-900/45 border border-emerald-400/20 text-emerald-100/90 font-semibold text-[11px] flex items-center justify-center text-center leading-snug">
+              Kekal di sini untuk main semula dalam lobi yang sama — menunggu hos...
+            </div>
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              className="h-11 px-3 rounded-xl bg-rose-950/60 hover:bg-rose-900/75 border border-rose-400/30 text-rose-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Home className="w-4 h-4" />
+              <span>{exitLabel}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 pt-2 border-t border-emerald-400/15 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              className="h-11 px-3 rounded-xl bg-emerald-900/70 hover:bg-emerald-800/80 border border-emerald-400/20 text-emerald-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Home className="w-4 h-4" />
+              <span>{exitLabel}</span>
+            </button>
+
+            {canRestart && onPlayAgain ? (
+              <button
+                type="button"
+                onClick={onPlayAgain}
+                className="flex-1 min-w-[140px] h-11 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Main Semula</span>
+              </button>
+            ) : (
+              <div className="flex-1 min-w-[160px] h-11 rounded-xl bg-emerald-900/40 border border-emerald-400/15 text-emerald-200/80 font-semibold text-xs flex items-center justify-center px-3 text-center">
+                Menunggu host mulakan semula...
+              </div>
+            )}
+          </div>
+        )}
       </motion.div>
     </motion.div>
   );

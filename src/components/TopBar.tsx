@@ -30,7 +30,7 @@ export function TopBar({
   const { soundEnabled, toggleSound } = useSettings();
 
   const handleHomeClick = () => {
-    if (isGameOver) {
+    if (isGameOver && !topBarExtra) {
       onReturnLobby();
       return;
     }
@@ -51,8 +51,8 @@ export function TopBar({
           <button
             type="button"
             onClick={handleHomeClick}
-            title="Kembali ke Lobi"
-            aria-label="Kembali ke Lobi"
+            title={topBarExtra ? 'Keluar Bilik' : 'Kembali ke Lobi'}
+            aria-label={topBarExtra ? 'Keluar Bilik' : 'Kembali ke Lobi'}
             className={[
               'rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
               topBarExtra ? 'h-7 sm:h-8' : 'h-8',

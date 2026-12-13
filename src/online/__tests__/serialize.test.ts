@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOT_PROFILES, createGameFromSeats, getValidCards, playCard, resolveRound } from '../../engine/rules';
 import type { SeatInfo } from '../../engine/types';
-import { shuffleSeats } from '../roomApi';
+import { dedupeRoomMembers, findRedundantMemberIds, shuffleSeats, type RoomMember } from '../roomApi';
 import { buildViewState, toPublicState } from '../serialize';
 
 describe('Online State Serialization', () => {
@@ -101,5 +101,22 @@ describe('Online State Serialization', () => {
     expect(shuffled).toHaveLength(4);
     expect(new Set(shuffled.map((s) => s.id))).toEqual(new Set(prevIds));
     expect(shuffled.map((s) => s.id)).not.toEqual(prevIds);
+  });
+
+  it('dedupeRoomMembers & findRedundantMemberIds collapse same clientId or same name while keeping host and newest online entry', () => {
+    const members: Record<string, RoomMember> = {
+      'uid-host': { name: 'Faizal', avatarColor: '#10b981', joinedAt: 100, online: true, clientId: 'cid-host' },
+      'uid-aina-old': { name: 'Aina', avatarColor: '#38bdf8', joinedAt: 200, online: false, clientId: 'cid-aina' },
+      'uid-aina-new': { name: 'Aina', avatarColor: '#38bdf8', joinedAt: 500, online: true, clientId: 'cid-aina' },
+      'uid-budi-wa': { name: 'budi', avatarColor: '#f59e0b', joinedAt: 300, online: true, clientId: 'cid-wa' },
+      'uid-budi-safari': { name: 'Budi', avatarColor: '#f59e0b', joinedAt: 600, online: true, clientId: 'cid-safari' },
+      'uid-faizal-clone': { name: 'faizal', avatarColor: '#ec4899', joinedAt: 700, online: true, clientId: 'cid-other' },
+    };
+
+    const kept = dedupeRoomMembers(members, 'uid-host');
+    expect(kept.map(([id]) => id)).toEqual(['uid-host', 'uid-aina-new', 'uid-budi-safari']);
+
+    const redundant = findRedundantMemberIds(members, 'uid-host');
+    expect(new Set(redundant)).toEqual(new Set(['uid-aina-old', 'uid-budi-wa', 'uid-faizal-clone']));
   });
 });

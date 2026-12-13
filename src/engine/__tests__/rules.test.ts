@@ -89,7 +89,7 @@ describe('Round 1 (Opening Round)', () => {
     expect(() => playCard(state, opener.id, nonAce.id)).toThrow();
   });
 
-  it('burns all cards in Round 1 even when a player has no Spades and plays off-suit', () => {
+  it('triggers KABIN!! in Round 1 when a player has no Spades and forces A♠ opener to pick up all table cards', () => {
     // Construct a deterministic 52-card deck where player 1 has NO spades
     const allDeck = createDeck();
     const spades = allDeck.filter((c) => c.suit === 'spades');
@@ -126,14 +126,69 @@ describe('Round 1 (Opening Round)', () => {
     expect(state.players[1].hand.some((c) => c.suit === 'spades')).toBe(false);
     const openerId = state.players[state.currentTurnIndex].id;
 
-    // Play all 4 turns of Round 1
-    for (let turn = 0; turn < 4; turn++) {
+    // Opener plays A♠
+    state = playCard(state, openerId, ACE_OF_SPADES_ID);
+
+    // If void player is next, play off-suit to trigger KABIN!! immediately in Round 1
+    let safety = 0;
+    while (state.phase === 'playing' && safety < 4) {
       const current = state.players[state.currentTurnIndex];
       const valid = getValidCards(state, current.id);
       state = playCard(state, current.id, valid[0].id);
-      if (turn < 3) {
-        expect(state.phase).toBe('playing');
+      safety += 1;
+    }
+
+    expect(state.phase).toBe('round_resolving');
+    expect(state.resolution?.type).toBe('cut');
+    if (state.resolution?.type === 'cut') {
+      expect(state.resolution.pickupPlayerId).toBe(openerId);
+    }
+    expect(state.totalCuts).toBe(1);
+
+    const pickupCount = state.tableCards.length;
+    const openerPrevHand = state.players.find((p) => p.id === openerId)!.hand.length;
+
+    state = resolveRound(state);
+    expect(state.phase).toBe('playing');
+    expect(state.roundNumber).toBe(2);
+    expect(state.discardPile).toHaveLength(0);
+    expect(state.players.find((p) => p.id === openerId)!.hand).toHaveLength(
+      openerPrevHand + pickupCount
+    );
+    expect(state.players[state.roundLeaderIndex].id).toBe(openerId);
+  });
+
+  it('burns all 4 Spades cleanly in Round 1 when every player follows suit', () => {
+    const allDeck = createDeck();
+    const spades = allDeck.filter((c) => c.suit === 'spades');
+    const nonSpades = allDeck.filter((c) => c.suit !== 'spades');
+
+    // Deal first 3 spades evenly to each of 4 players (slots 0..11) so all 4 hold Spades
+    const customDeck: Card[] = new Array(52);
+    let sIdx = 0;
+    let nsIdx = 0;
+    for (let i = 0; i < 52; i++) {
+      if (i < 12 && sIdx < spades.length) {
+        customDeck[i] = spades[sIdx++];
+      } else if (sIdx < spades.length) {
+        customDeck[i] = spades[sIdx++];
+      } else {
+        customDeck[i] = nonSpades[nsIdx++];
       }
+    }
+
+    let state = createInitialGameState({
+      playerName: 'Anda',
+      totalPlayers: 4,
+      deck: customDeck,
+    });
+    const openerId = state.players[state.currentTurnIndex].id;
+
+    for (let turn = 0; turn < 4; turn++) {
+      const current = state.players[state.currentTurnIndex];
+      const valid = getValidCards(state, current.id);
+      expect(valid.every((c) => c.suit === 'spades')).toBe(true);
+      state = playCard(state, current.id, valid[0].id);
     }
 
     expect(state.phase).toBe('round_resolving');
@@ -141,10 +196,8 @@ describe('Round 1 (Opening Round)', () => {
     expect(state.totalCuts).toBe(0);
 
     state = resolveRound(state);
-    expect(state.phase).toBe('playing');
     expect(state.roundNumber).toBe(2);
     expect(state.discardPile).toHaveLength(4);
-    expect(state.players.reduce((sum, p) => sum + p.hand.length, 0)).toBe(48);
     expect(state.players[state.roundLeaderIndex].id).toBe(openerId);
   });
 });

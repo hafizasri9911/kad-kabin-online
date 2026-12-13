@@ -30,8 +30,10 @@ export function TransferModal({
   const activeOpponents = players.filter((p) => p.id !== myId && p.status === 'active');
 
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
+  const [confirmMode, setConfirmMode] = useState<TransferMode | null>(null);
 
   useEffect(() => {
+    setConfirmMode(null);
     if (!open) return;
     if (initialTargetId && activeOpponents.some((o) => o.id === initialTargetId)) {
       setSelectedTargetId(initialTargetId);
@@ -40,6 +42,10 @@ export function TransferModal({
     const withCards = activeOpponents.find((o) => o.hand.length > 0);
     setSelectedTargetId(withCards?.id ?? activeOpponents[0]?.id ?? '');
   }, [open, initialTargetId, players, myId]);
+
+  useEffect(() => {
+    setConfirmMode(null);
+  }, [selectedTargetId, pendingTransfer?.id]);
 
   const target = activeOpponents.find((o) => o.id === selectedTargetId) ?? activeOpponents[0] ?? null;
 
@@ -65,18 +71,18 @@ export function TransferModal({
 
           <div className="space-y-1.5">
             <h2 className="text-lg font-black text-white">
-              {isTake ? 'Permintaan Ambil Kad' : 'Tawaran Kad Masuk'}
+              {isTake ? 'Benarkan Ambil Kad?' : 'Ingin Ambil Kad?'}
             </h2>
             <p className="text-sm text-emerald-100 leading-relaxed">
               {isTake ? (
                 <>
-                  <span className="font-black text-amber-300">{initiatorName}</span> nak ambil semua{' '}
-                  <span className="font-black text-white">{pendingTransfer.cardCount} kad</span> anda. Bagi tak?
+                  <span className="font-black text-amber-300">{initiatorName}</span> ingin ambil semua{' '}
+                  <span className="font-black text-white">{pendingTransfer.cardCount} kad</span> anda. Benarkan ambil semua kad ini?
                 </>
               ) : (
                 <>
                   <span className="font-black text-amber-300">{initiatorName}</span> offer semua{' '}
-                  <span className="font-black text-white">{pendingTransfer.cardCount} kad</span> dia kepada anda. Nak ambil tak?
+                  <span className="font-black text-white">{pendingTransfer.cardCount} kad</span> dia kepada anda. Adakah anda ingin ambil semua kad ini?
                 </>
               )}
             </p>
@@ -89,7 +95,7 @@ export function TransferModal({
               className="h-11 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-400/40 text-rose-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <X className="w-4 h-4" />
-              <span>{isTake ? 'Tak Bagi' : 'Tolak'}</span>
+              <span>Tidak</span>
             </button>
 
             <button
@@ -98,7 +104,7 @@ export function TransferModal({
               className="h-11 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
             >
               <Check className="w-4 h-4 stroke-[3]" />
-              <span>{isTake ? 'Bagi Semua Kad' : 'Ambil Semua Kad'}</span>
+              <span>{isTake ? 'Ya, Bagi' : 'Ya, Ambil'}</span>
             </button>
           </div>
         </motion.div>
@@ -175,80 +181,126 @@ export function TransferModal({
             </div>
 
             <div className="p-4 space-y-4">
-              {/* Target player pills */}
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200/75 mb-2">
-                  Pilih Pemain
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {activeOpponents.map((opp) => {
-                    const active = opp.id === target.id;
-                    return (
-                      <button
-                        key={opp.id}
-                        type="button"
-                        onClick={() => setSelectedTargetId(opp.id)}
-                        className={[
-                          'px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer',
-                          active
-                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
-                            : 'bg-emerald-900/60 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/70',
-                        ].join(' ')}
-                      >
-                        <span
-                          style={{ backgroundColor: opp.avatarColor }}
-                          className="w-4 h-4 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center"
-                        >
-                          {opp.name.charAt(0).toUpperCase()}
-                        </span>
-                        <span>{opp.name}</span>
-                        <span className="opacity-75">({opp.hand.length})</span>
-                      </button>
-                    );
-                  })}
+              {confirmMode !== null ? (
+                <div className="space-y-4 py-1 text-center">
+                  <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/40 mx-auto">
+                    <Handshake className="w-6 h-6 text-amber-300" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h3 className="text-base font-black text-white">
+                      {confirmMode === 'take' ? 'Ingin Ambil Kad?' : 'Ingin Offer Kad?'}
+                    </h3>
+                    <p className="text-sm text-emerald-100 leading-relaxed">
+                      {confirmMode === 'take' ? (
+                        <>
+                          Adakah anda pasti ingin ambil semua{' '}
+                          <span className="font-black text-white">{target.hand.length} kad</span> daripada{' '}
+                          <span className="font-black text-amber-300">{target.name}</span>?
+                        </>
+                      ) : (
+                        <>
+                          Adakah anda pasti ingin offer semua{' '}
+                          <span className="font-black text-white">{me.hand.length} kad</span> anda kepada{' '}
+                          <span className="font-black text-amber-300">{target.name}</span>?
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmMode(null)}
+                      className="h-11 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-400/40 text-rose-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>Tidak</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRequestTransfer(target.id, confirmMode);
+                        setConfirmMode(null);
+                        onClosePicker();
+                      }}
+                      className="h-11 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
+                    >
+                      <Check className="w-4 h-4 stroke-[3]" />
+                      <span>{confirmMode === 'take' ? 'Ya, Ambil' : 'Ya, Offer'}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Target player pills */}
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200/75 mb-2">
+                      Pilih Pemain
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {activeOpponents.map((opp) => {
+                        const active = opp.id === target.id;
+                        return (
+                          <button
+                            key={opp.id}
+                            type="button"
+                            onClick={() => setSelectedTargetId(opp.id)}
+                            className={[
+                              'px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer',
+                              active
+                                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                                : 'bg-emerald-900/60 text-emerald-100 border-emerald-400/20 hover:bg-emerald-800/70',
+                            ].join(' ')}
+                          >
+                            <span
+                              style={{ backgroundColor: opp.avatarColor }}
+                              className="w-4 h-4 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center"
+                            >
+                              {opp.name.charAt(0).toUpperCase()}
+                            </span>
+                            <span>{opp.name}</span>
+                            <span className="opacity-75">({opp.hand.length})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-              {/* Action options */}
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={target.hand.length === 0}
-                  onClick={() => {
-                    onRequestTransfer(target.id, 'take');
-                    onClosePicker();
-                  }}
-                  className="w-full px-4 py-3 rounded-2xl bg-emerald-800/80 hover:bg-emerald-700/85 border border-emerald-300/30 text-white font-bold text-xs flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-40"
-                >
-                  <span className="flex items-center gap-2 text-left">
-                    <ArrowDownToLine className="w-4 h-4 text-amber-300 shrink-0" />
-                    <span>
-                      Minta Ambil Semua Kad {target.name} ({target.hand.length} kad)
-                    </span>
-                  </span>
-                </button>
+                  {/* Action options */}
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={target.hand.length === 0}
+                      onClick={() => setConfirmMode('take')}
+                      className="w-full px-4 py-3 rounded-2xl bg-emerald-800/80 hover:bg-emerald-700/85 border border-emerald-300/30 text-white font-bold text-xs flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-40"
+                    >
+                      <span className="flex items-center gap-2 text-left">
+                        <ArrowDownToLine className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span>
+                          Minta Ambil Semua Kad {target.name} ({target.hand.length} kad)
+                        </span>
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={me.hand.length === 0}
-                  onClick={() => {
-                    onRequestTransfer(target.id, 'offer');
-                    onClosePicker();
-                  }}
-                  className="w-full px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-xs flex items-center justify-between gap-2 shadow-lg transition cursor-pointer disabled:opacity-40"
-                >
-                  <span className="flex items-center gap-2 text-left">
-                    <ArrowUpFromLine className="w-4 h-4 shrink-0" />
-                    <span>
-                      Offer Semua Kad Saya kepada {target.name} ({me.hand.length} kad)
-                    </span>
-                  </span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      disabled={me.hand.length === 0}
+                      onClick={() => setConfirmMode('offer')}
+                      className="w-full px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-xs flex items-center justify-between gap-2 shadow-lg transition cursor-pointer disabled:opacity-40"
+                    >
+                      <span className="flex items-center gap-2 text-left">
+                        <ArrowUpFromLine className="w-4 h-4 shrink-0" />
+                        <span>
+                          Offer Semua Kad Saya kepada {target.name} ({me.hand.length} kad)
+                        </span>
+                      </span>
+                    </button>
+                  </div>
 
-              <p className="text-[11px] text-emerald-200/70 leading-snug">
-                Nota: Pemain yang menyerahkan semua kadnya terus diisytiharkan <span className="font-bold text-emerald-300">Selamat!</span> (melainkan dia sedang memegang kad tertinggi di meja pada pusingan ini).
-              </p>
+                  <p className="text-[11px] text-emerald-200/70 leading-snug">
+                    Nota: Pemain yang menyerahkan semua kadnya terus diisytiharkan <span className="font-bold text-emerald-300">Selamat!</span> (melainkan dia sedang memegang kad tertinggi di meja pada pusingan ini).
+                  </p>
+                </>
+              )}
             </div>
           </motion.div>
         </motion.div>

@@ -55,10 +55,6 @@ function pickMediumCard(state: GameState, playerId: string, validCards: Card[]):
       : 0;
   const isLateGame = player.hand.length <= 5 || avgOppHand <= 4;
 
-  if (state.roundNumber === 1) {
-    return [...validCards].sort((a, b) => b.rank - a.rank)[0];
-  }
-
   if (state.leadSuit === null) {
     const groups = groupBySuit(validCards);
     const nonEmptySuits = (Object.keys(groups) as Suit[]).filter((s) => groups[s].length > 0);
@@ -122,21 +118,6 @@ function pickHardOrHigherCard(
       ? activeOpponents.reduce((sum, p) => sum + p.hand.length, 0) / activeOpponents.length
       : 0;
   const isLateGame = player.hand.length <= 5 || avgOppHand <= 4;
-
-  // Round 1: Safe burn round (Sakk Spade always wins Round 1).
-  // Prioritize emptying singleton high/medium off-suit cards to create future voids, or shedding top danger.
-  if (state.roundNumber === 1) {
-    const isOffSuit = validCards[0].suit !== 'spades';
-    if (isOffSuit) {
-      return [...validCards].sort((a, b) => {
-        const aSingle = groups[a.suit].length === 1 && a.rank >= 8 ? 1 : 0;
-        const bSingle = groups[b.suit].length === 1 && b.rank >= 8 ? 1 : 0;
-        if (bSingle !== aSingle) return bSingle - aSingle;
-        return b.rank - a.rank;
-      })[0];
-    }
-    return [...validCards].sort((a, b) => b.rank - a.rank)[0];
-  }
 
   const upcomingIds = state.expectedTurnPlayerIds.slice(state.tableCards.length + 1);
   const lowCardThreats = activeOpponents.filter((p) => p.hand.length <= 3);

@@ -27,6 +27,9 @@ import type {
 } from '../engine/types';
 import { useGameDriver } from '../game/useGameDriver';
 import {
+  dedupeRoomMembers,
+  findRedundantMemberIds,
+  kickMember,
   leaveRoom,
   publishGame,
   returnRoomToLobby,
@@ -107,6 +110,7 @@ export interface OnlineRoomHook {
   handLocked: boolean;
   hostOffline: boolean;
   closedByHost: boolean;
+  kickedByHost: boolean;
   playMyCard: (cardId: string) => void;
   requestTransfer: (targetId: string, mode: TransferMode) => void;
   respondTransfer: (accept: boolean) => void;
@@ -116,6 +120,7 @@ export interface OnlineRoomHook {
   updateTurnDirection: (dir: TurnDirection) => void;
   updateBotDifficulty: (diff: BotDifficulty) => void;
   updateRandomSeats: (random: boolean) => void;
+  kickPlayer: (targetUid: string) => void;
   startOrRestartGame: () => Promise<void>;
   returnToLobby: () => Promise<void>;
   exitRoom: () => Promise<void>;
@@ -141,31 +146,44 @@ export function useOnlineRoom(
   const lastPublishedSigRef = useRef<string>('');
   const pendingActionVersionRef = useRef<number | null>(null);
   const [handLocked, setHandLocked] = useState(false);
+  const [kickedByHost, setKickedByHost] = useState(false);
+  const wasMemberRef = useRef(false);
+  const exitingRef = useRef(false);
 
   const isHost = meta?.hostUid === uid;
   const closedByHost = meta?.status === 'closed';
+  const isMember = Boolean(members[uid]);
 
-  // Presence tracking
+  // Presence tracking (stopped if user was kicked or intentionally leaving)
   useEffect(() => {
+    if (!isMember || kickedByHost || exitingRef.current) return;
     return setupPresence(db, code, uid);
-  }, [db, code, uid]);
+  }, [db, code, uid, isMember, kickedByHost]);
 
-  // Subscribe to meta & members
+  // Subscribe to meta & members (also detects if current user was kicked by host)
+  const metaStatusRef = useRef(meta?.status);
+  metaStatusRef.current = meta?.status;
+
   useEffect(() => {
     const unsubMeta = onValue(ref(db, `rooms/${code}/meta`), (snap) => {
       setMeta(snap.exists() ? (snap.val() as RoomMeta) : null);
     });
     const unsubMembers = onValue(ref(db, `rooms/${code}/members`), (snap) => {
-      setMembers((snap.val() ?? {}) as Record<string, RoomMember>);
+      const val = (snap.val() ?? {}) as Record<string, RoomMember>;
+      if (val[uid]) {
+        wasMemberRef.current = true;
+      } else if (wasMemberRef.current && !exitingRef.current && metaStatusRef.current !== 'closed') {
+        setKickedByHost(true);
+      }
+      setMembers(val);
     });
     return () => {
       unsubMeta();
       unsubMembers();
     };
-  }, [db, code]);
+  }, [db, code, uid]);
 
   // Subscribe to public state and private hand once we are a member
-  const isMember = Boolean(members[uid]);
   useEffect(() => {
     if (!isMember) return;
 
@@ -502,16 +520,43 @@ export function useOnlineRoom(
     [db, code, isHost]
   );
 
+  // Host: auto-prune redundant duplicate lobby entries & stale offline lobby ghosts
+  useEffect(() => {
+    if (!isHost || !meta) return;
+
+    const preserveIds =
+      meta.status === 'playing' && hostState
+        ? new Set(hostState.players.map((p) => p.id))
+        : new Set<string>();
+
+    const redundantIds = findRedundantMemberIds(members, meta.hostUid, preserveIds);
+    for (const dupId of redundantIds) {
+      kickMember(db, code, dupId).catch(() => {});
+    }
+
+    if (meta.status !== 'lobby') return;
+    const staleOfflineIds = Object.entries(members)
+      .filter(([id, m]) => id !== meta.hostUid && !m.online && !redundantIds.includes(id))
+      .map(([id]) => id);
+
+    if (staleOfflineIds.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      for (const staleId of staleOfflineIds) {
+        const latest = membersRef.current[staleId];
+        if (latest && !latest.online) {
+          kickMember(db, code, staleId).catch(() => {});
+        }
+      }
+    }, 20000);
+
+    return () => window.clearTimeout(timer);
+  }, [db, code, isHost, meta, members, hostState]);
+
   const startOrRestartGame = useCallback(async () => {
     if (!isHost || !meta) return;
-    const allEntries = Object.entries(members);
-    const onlineHumans = allEntries
-      .filter(([id, m]) => m.online || id === uid)
-      .sort(([idA, a], [idB, b]) => {
-        if (idA === meta.hostUid) return -1;
-        if (idB === meta.hostUid) return 1;
-        return a.joinedAt - b.joinedAt;
-      });
+    const deduped = dedupeRoomMembers(members, meta.hostUid);
+    const onlineHumans = deduped.filter(([id, m]) => m.online || id === uid);
 
     const humanSeats: SeatInfo[] = onlineHumans.slice(0, 8).map(([id, m]) => ({
       id,
@@ -550,6 +595,14 @@ export function useOnlineRoom(
     setHostState(initial);
   }, [db, code, uid, isHost, meta, members, hostState?.players]);
 
+  const kickPlayer = useCallback(
+    (targetUid: string) => {
+      if (!isHost || !meta || targetUid === uid || targetUid === meta.hostUid) return;
+      kickMember(db, code, targetUid).catch(() => {});
+    },
+    [db, code, uid, isHost, meta]
+  );
+
   const returnToLobby = useCallback(async () => {
     if (!isHost) return;
     setHostState(null);
@@ -561,19 +614,19 @@ export function useOnlineRoom(
   );
 
   const spectators = useMemo(() => {
-    if (meta?.status !== 'playing' || !view) return [];
+    if (meta?.status !== 'playing' || !meta || !view) return [];
     const seatedIds = new Set(view.players.map((p) => p.id));
-    return Object.entries(members)
+    return dedupeRoomMembers(members, meta.hostUid, seatedIds)
       .filter(([id, m]) => (m.online || id === uid) && !seatedIds.has(id))
-      .sort(([, a], [, b]) => a.joinedAt - b.joinedAt)
       .map(([id, m]) => ({
         id,
         name: m.name,
         avatarColor: m.avatarColor,
       }));
-  }, [meta?.status, view, members, uid]);
+  }, [meta, view, members, uid]);
 
   const exitRoom = useCallback(async () => {
+    exitingRef.current = true;
     const hostInLobby = Boolean(isHost && meta?.status === 'lobby');
     await leaveRoom(db, code, uid, hostInLobby);
   }, [db, code, uid, isHost, meta?.status]);
@@ -589,6 +642,7 @@ export function useOnlineRoom(
     handLocked,
     hostOffline,
     closedByHost,
+    kickedByHost,
     playMyCard,
     requestTransfer,
     respondTransfer,
@@ -598,6 +652,7 @@ export function useOnlineRoom(
     updateTurnDirection,
     updateBotDifficulty,
     updateRandomSeats,
+    kickPlayer,
     startOrRestartGame,
     returnToLobby,
     exitRoom,

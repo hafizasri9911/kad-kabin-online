@@ -38,6 +38,103 @@ export interface RoomMember {
   avatarColor: string;
   joinedAt: number;
   online: boolean;
+  clientId?: string;
+}
+
+const CLIENT_ID_KEY = 'kabin_client_id';
+let fallbackClientId: string | null = null;
+
+export function getOrCreateClientId(): string {
+  try {
+    const existing = localStorage.getItem(CLIENT_ID_KEY);
+    if (existing && existing.trim().length > 0) return existing;
+    const created = `cid-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    localStorage.setItem(CLIENT_ID_KEY, created);
+    return created;
+  } catch {
+    if (!fallbackClientId) {
+      fallbackClientId = `cid-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    }
+    return fallbackClientId;
+  }
+}
+
+function resolveMemberCollisions(
+  members: Record<string, RoomMember>,
+  hostUid: string,
+  preserveIds?: ReadonlySet<string>
+): { kept: Array<[string, RoomMember]>; redundantIds: string[] } {
+  const hostMember = members[hostUid];
+  const redundantIds: string[] = [];
+  const kept: Array<[string, RoomMember]> = [];
+
+  if (hostMember) {
+    kept.push([hostUid, hostMember]);
+  }
+
+  const hostNormName = hostMember?.name.trim().toLowerCase() ?? '';
+  const hostClientId = hostMember?.clientId?.trim() ?? '';
+
+  const nonHostEntries = Object.entries(members)
+    .filter(([id]) => id !== hostUid)
+    // Prefer online entries over offline, then newest joinedAt first
+    .sort(([, a], [, b]) => {
+      const onlineDiff = Number(Boolean(b.online)) - Number(Boolean(a.online));
+      if (onlineDiff !== 0) return onlineDiff;
+      return (b.joinedAt ?? 0) - (a.joinedAt ?? 0);
+    });
+
+  const seenNames = new Set<string>(hostNormName ? [hostNormName] : []);
+  const seenClientIds = new Set<string>(hostClientId ? [hostClientId] : []);
+
+  for (const [id, m] of nonHostEntries) {
+    if (preserveIds?.has(id)) {
+      kept.push([id, m]);
+      const normName = m.name.trim().toLowerCase();
+      if (normName) seenNames.add(normName);
+      const cid = m.clientId?.trim() ?? '';
+      if (cid) seenClientIds.add(cid);
+      continue;
+    }
+
+    const normName = m.name.trim().toLowerCase();
+    const cid = m.clientId?.trim() ?? '';
+    const isDupClient = Boolean(cid && seenClientIds.has(cid));
+    const isDupName = Boolean(normName && seenNames.has(normName));
+
+    if (isDupClient || isDupName) {
+      redundantIds.push(id);
+      continue;
+    }
+
+    if (normName) seenNames.add(normName);
+    if (cid) seenClientIds.add(cid);
+    kept.push([id, m]);
+  }
+
+  kept.sort(([idA, a], [idB, b]) => {
+    if (idA === hostUid) return -1;
+    if (idB === hostUid) return 1;
+    return (a.joinedAt ?? 0) - (b.joinedAt ?? 0);
+  });
+
+  return { kept, redundantIds };
+}
+
+export function dedupeRoomMembers(
+  members: Record<string, RoomMember>,
+  hostUid: string,
+  preserveIds?: ReadonlySet<string>
+): Array<[string, RoomMember]> {
+  return resolveMemberCollisions(members, hostUid, preserveIds).kept;
+}
+
+export function findRedundantMemberIds(
+  members: Record<string, RoomMember>,
+  hostUid: string,
+  preserveIds?: ReadonlySet<string>
+): string[] {
+  return resolveMemberCollisions(members, hostUid, preserveIds).redundantIds;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -96,6 +193,7 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
     avatarColor: HUMAN_AVATAR_PALETTE[0],
     joinedAt: Date.now(),
     online: true,
+    clientId: getOrCreateClientId(),
   };
 
   await set(ref(db, `rooms/${code}/meta`), meta);
@@ -132,24 +230,49 @@ export async function joinRoom(
   const membersSnap = await get(ref(db, `rooms/${code}/members`));
   const members = (membersSnap.val() ?? {}) as Record<string, RoomMember>;
 
+  const clientId = getOrCreateClientId();
+  const normName = name.toLowerCase();
+
   // Rejoin if already a member (even if game is already playing)
   if (members[uid]) {
-    await update(ref(db, `rooms/${code}/members/${uid}`), {
+    const patch: Partial<RoomMember> = {
       name,
       online: true,
-    });
+      clientId,
+    };
+    if (!members[uid].online) {
+      patch.joinedAt = Date.now();
+    }
+    await update(ref(db, `rooms/${code}/members/${uid}`), patch);
     return code;
   }
 
-  const onlineCount = Object.values(members).filter((m) => m.online).length;
-  if (onlineCount >= 8 || Object.keys(members).length >= 12) {
+  // Prevent impersonating / duplicating the online Host from another browser/UID
+  const hostMember = members[meta.hostUid];
+  if (
+    uid !== meta.hostUid &&
+    hostMember &&
+    hostMember.online !== false &&
+    hostMember.name.trim().toLowerCase() === normName
+  ) {
+    throw new Error(
+      `Nama "${meta.hostName}" sedang digunakan oleh Hos bilik ini. Jika anda Hos, guna tab asal; jika pemain lain, sila guna nama lain.`
+    );
+  }
+
+  const deduped = dedupeRoomMembers(members, meta.hostUid);
+  const matchingPrevious = Object.values(members).find(
+    (m) => m.clientId === clientId || m.name.trim().toLowerCase() === normName
+  );
+  const onlineCount = deduped.filter(([, m]) => m.online).length;
+  if (onlineCount >= 8 || deduped.length >= 12) {
     throw new Error('Bilik penuh (maksimum 8 pemain)');
   }
 
-  const count = Object.keys(members).length;
-
-  const usedColors = new Set(Object.values(members).map((m) => m.avatarColor));
+  const count = deduped.length;
+  const usedColors = new Set(deduped.map(([, m]) => m.avatarColor));
   const avatarColor =
+    matchingPrevious?.avatarColor ??
     HUMAN_AVATAR_PALETTE.find((c) => !usedColors.has(c)) ??
     HUMAN_AVATAR_PALETTE[count % HUMAN_AVATAR_PALETTE.length];
 
@@ -158,6 +281,7 @@ export async function joinRoom(
     avatarColor,
     joinedAt: Date.now(),
     online: true,
+    clientId,
   };
 
   await set(ref(db, `rooms/${code}/members/${uid}`), member);
@@ -255,6 +379,15 @@ export async function leaveRoom(
   } catch {
     // ignore
   }
+}
+
+export async function kickMember(
+  db: Database,
+  code: string,
+  targetUid: string
+): Promise<void> {
+  await remove(ref(db, `rooms/${code}/members/${targetUid}`));
+  await remove(ref(db, `rooms/${code}/voice/participants/${targetUid}`)).catch(() => {});
 }
 
 export async function publishGame(

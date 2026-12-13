@@ -218,7 +218,6 @@ export function getValidCards(state: GameState, playerId: string): Card[] {
 }
 
 export function isCardCutting(state: GameState, playerId: string, card: Card): boolean {
-  if (state.roundNumber === 1) return false;
   if (state.leadSuit === null) return false;
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return false;
@@ -266,8 +265,8 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
   const leadSuit: Suit = isFirstOfRound ? chosenCard.suit : (state.leadSuit as Suit);
   const followedSuit = chosenCard.suit === leadSuit;
 
-  const isCut = state.roundNumber >= 2 && !isFirstOfRound && !followedSuit;
-  const isOffSuitRound1 = state.roundNumber === 1 && !isFirstOfRound && !followedSuit;
+  const isCut = !isFirstOfRound && !followedSuit;
+  const isOffSuitRound1 = false;
 
   const newPlay: TablePlay = {
     playerId,
@@ -329,14 +328,6 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
         state.roundNumber,
         'play',
         `${currentPlayer.name} memulakan dengan ${formatCard(chosenCard)} (Bunga: ${SUIT_LABEL_MS[leadSuit]} ${SUIT_SYMBOL[leadSuit]}).`
-      )
-    );
-  } else if (isOffSuitRound1) {
-    logs.push(
-      makeLog(
-        state.roundNumber,
-        'play',
-        `${currentPlayer.name} buang ${formatCard(chosenCard)} (tiada Spade — Pusingan 1 selamat).`
       )
     );
   } else {
@@ -636,9 +627,9 @@ export function respondCardTransfer(
     ),
   ];
 
-  // Check if giver currently holds highest Lead Suit card on table in Round 2+
+  // Check if giver currently holds highest Lead Suit card on table
   const highestLead = getHighestLeadPlay(state.tableCards, state.leadSuit);
-  const giverAtCutRisk = state.roundNumber >= 2 && highestLead?.playerId === giver.id;
+  const giverAtCutRisk = highestLead?.playerId === giver.id;
 
   if (giverAtCutRisk) {
     logs.push(

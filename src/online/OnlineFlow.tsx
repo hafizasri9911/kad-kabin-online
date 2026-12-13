@@ -181,6 +181,11 @@ export default function OnlineFlow({
         setActiveCode(null);
         setEntryError('Bilik telah ditutup oleh host');
       }}
+      onKickedByHost={() => {
+        updateRoomUrl(null);
+        setActiveCode(null);
+        setEntryError('Anda telah dikeluarkan dari bilik oleh hos.');
+      }}
       onLeaveToEntry={() => {
         updateRoomUrl(null);
         setActiveCode(null);
@@ -193,11 +198,13 @@ function ActiveRoomView({
   fb,
   code,
   onClosedByHost,
+  onKickedByHost,
   onLeaveToEntry,
 }: {
   fb: FirebaseContext;
   code: string;
   onClosedByHost: () => void;
+  onKickedByHost: () => void;
   onLeaveToEntry: () => void;
 }) {
   const room = useOnlineRoom(fb.db, code, fb.uid);
@@ -209,6 +216,13 @@ function ActiveRoomView({
       onClosedByHost();
     }
   }, [room.closedByHost, onClosedByHost, voice]);
+
+  useEffect(() => {
+    if (room.kickedByHost) {
+      voice.leave().catch(() => {});
+      onKickedByHost();
+    }
+  }, [room.kickedByHost, onKickedByHost, voice]);
 
   const handleExit = async () => {
     await voice.leave().catch(() => {});
@@ -306,6 +320,7 @@ function ActiveRoomView({
       onChangeTurnDirection={room.updateTurnDirection}
       onChangeBotDifficulty={room.updateBotDifficulty}
       onChangeRandomSeats={room.updateRandomSeats}
+      onKickMember={room.kickPlayer}
       onStartGame={() => {
         room.startOrRestartGame().catch(() => {});
       }}

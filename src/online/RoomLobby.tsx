@@ -15,11 +15,12 @@ import {
   RotateCw,
   Share2,
   Shuffle,
+  UserMinus,
 } from 'lucide-react';
 import { VoiceControls } from '../components/VoiceControls';
 import type { BotDifficulty, TurnDirection } from '../engine/types';
 import { BOT_DIFFICULTY_OPTIONS } from '../game/settings';
-import type { RoomMember, RoomMeta } from './roomApi';
+import { dedupeRoomMembers, type RoomMember, type RoomMeta } from './roomApi';
 import type { VoiceChatState } from './voiceChat';
 
 interface RoomLobbyProps {
@@ -33,6 +34,7 @@ interface RoomLobbyProps {
   onChangeTurnDirection: (dir: TurnDirection) => void;
   onChangeBotDifficulty: (diff: BotDifficulty) => void;
   onChangeRandomSeats: (random: boolean) => void;
+  onKickMember: (targetUid: string) => void;
   onStartGame: () => void;
   onLeave: () => void;
 }
@@ -48,6 +50,7 @@ export function RoomLobby({
   onChangeTurnDirection,
   onChangeBotDifficulty,
   onChangeRandomSeats,
+  onKickMember,
   onStartGame,
   onLeave,
 }: RoomLobbyProps) {
@@ -56,11 +59,7 @@ export function RoomLobby({
   const shareUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/?room=${code}` : `/?room=${code}`;
 
-  const memberList = Object.entries(members).sort(([idA, a], [idB, b]) => {
-    if (idA === meta.hostUid) return -1;
-    if (idB === meta.hostUid) return 1;
-    return a.joinedAt - b.joinedAt;
-  });
+  const memberList = dedupeRoomMembers(members, meta.hostUid);
 
   const onlineHumansCount = memberList.filter(
     ([id, m]) => m.online || id === uid
@@ -225,6 +224,11 @@ export function RoomLobby({
                             Hos
                           </span>
                         )}
+                        {!m.online && !isMe && (
+                          <span className="px-1.5 py-[1px] rounded bg-slate-700/80 text-slate-200 text-[9px] font-bold">
+                            Luar talian
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -245,6 +249,18 @@ export function RoomLobby({
                       ].join(' ')}
                       title={m.online ? 'Dalam talian' : 'Luar talian'}
                     />
+                    {isHost && !isRoomHost && !isMe && (
+                      <button
+                        type="button"
+                        onClick={() => onKickMember(id)}
+                        aria-label={`Buang ${m.name}`}
+                        title={`Buang ${m.name} daripada bilik`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-400/40 text-rose-200 text-[10px] font-bold transition cursor-pointer"
+                      >
+                        <UserMinus className="w-3 h-3" />
+                        <span>Buang</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );

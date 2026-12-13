@@ -111,7 +111,7 @@ export function TableArena({
           )
         ) : roundNumber === 1 ? (
           <div className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-900/70 border border-emerald-400/25 text-[11px] font-bold text-emerald-200">
-            Pusingan 1 • Tiada Kabin!!
+            Pusingan 1 • Sakk♠ Mula
           </div>
         ) : null}
       </div>
@@ -124,7 +124,7 @@ export function TableArena({
               Pusingan Pembukaan
             </p>
             <p className="text-xs text-emerald-100/75">
-              Pemegang <span className="font-black text-white">Sakk Spade (A♠)</span> memulakan pusingan. Semua kad dibuang pada akhir pusingan.
+              Pemegang <span className="font-black text-white">Sakk Spade (A♠)</span> wajib memulakan pusingan. Pemain tanpa Spade boleh terus <span className="font-black text-rose-300">KABIN!!</span>
             </p>
           </div>
         )}

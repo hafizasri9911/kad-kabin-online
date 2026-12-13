@@ -4,7 +4,7 @@ import { connectDatabaseEmulator, get, getDatabase, push, ref, set } from 'fireb
 import { afterAll, describe, expect, it } from 'vitest';
 import { BOT_PROFILES } from '../../engine/rules';
 import type { SeatInfo } from '../../engine/types';
-import { createRoom, joinRoom, returnRoomToLobby, setBotCount, setRoomRandomSeats, startGame } from '../roomApi';
+import { createRoom, joinRoom, kickMember, returnRoomToLobby, setBotCount, setRoomRandomSeats, startGame } from '../roomApi';
 
 const hasEmulator = Boolean(process.env.FIREBASE_DATABASE_EMULATOR_HOST);
 
@@ -109,5 +109,16 @@ describe.skipIf(!hasEmulator)('Firebase RTDB Security Rules', () => {
     expect(metaAfterReturn.val()).toBe('lobby');
     const specMemberSnap = await get(ref(spectator.db, `rooms/${code}/members/${spectatorUid}`));
     expect(specMemberSnap.exists()).toBe(true);
+
+    // Non-host CANNOT join using the online host's exact name
+    const impostor = makeApp('test-impostor');
+    const impostorCred = await signInAnonymously(impostor.auth);
+    await expect(joinRoom(impostor.db, code, impostorCred.user.uid, 'ali')).rejects.toThrow();
+
+    // Non-host CANNOT kick another member, Host CAN kick a member
+    await expect(kickMember(guest.db, code, spectatorUid)).rejects.toThrow();
+    await expect(kickMember(host.db, code, spectatorUid)).resolves.toBeUndefined();
+    const kickedSnap = await get(ref(host.db, `rooms/${code}/members/${spectatorUid}`));
+    expect(kickedSnap.exists()).toBe(false);
   }, 20000);
 });

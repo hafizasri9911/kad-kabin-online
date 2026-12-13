@@ -232,7 +232,7 @@ export function MainMenu({
 
       <div className="text-center text-[11px] text-emerald-200/50 space-y-0.5">
         <p>Versi &ldquo;Kabin!!&rdquo; • Boleh pasang ke skrin utama (PWA)</p>
-        <p>Pusingan 1 dimulakan oleh pemegang Sakk Spade (A♠) — tiada Kabin!!.</p>
+        <p>Pusingan 1 dimulakan oleh pemegang Sakk Spade (A♠) — boleh terus Kabin!! jika tiada Spade!</p>
       </div>
     </div>
   );

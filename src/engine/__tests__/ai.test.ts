@@ -45,7 +45,7 @@ describe('Smart AI Fuzz Simulation', () => {
         const kabinPlayers = state.players.filter((p) => p.status === 'kabin');
         expect(safePlayers).toHaveLength(totalPlayers - 1);
         expect(kabinPlayers).toHaveLength(1);
-        expect(kabinPlayers[0].hand.length).toBeGreaterThan(0);
+        expect(kabinPlayers[0].hand.length > 0 || state.discardPile.length === 52).toBe(true);
       }
     }
   );

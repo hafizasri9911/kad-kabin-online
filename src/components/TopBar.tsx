@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { BookOpen, Home, ScrollText, Settings, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Home, ScrollText, Settings, Trophy, Volume2, VolumeX } from 'lucide-react';
 import type { TurnDirection } from '../engine/types';
 import { useSettings } from '../game/settings';
 
@@ -8,7 +8,9 @@ interface TopBarProps {
   turnDirection?: TurnDirection;
   discardedCount: number;
   isGameOver: boolean;
+  hasScoreboard?: boolean;
   topBarExtra?: ReactNode;
+  onOpenScoreboard?: () => void;
   onOpenRules: () => void;
   onOpenLog: () => void;
   onOpenSettings: () => void;
@@ -20,7 +22,9 @@ export function TopBar({
   turnDirection = 'kiri',
   discardedCount,
   isGameOver,
+  hasScoreboard = false,
   topBarExtra,
+  onOpenScoreboard,
   onOpenRules,
   onOpenLog,
   onOpenSettings,
@@ -102,9 +106,28 @@ export function TopBar({
           )}
         </div>
 
-        {/* Right: Voice extra (optional), Log, Rules, Settings, Sound (solo only) */}
+        {/* Right: Voice extra (optional), Scoreboard, Log, Rules, Settings, Sound (solo only) */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {topBarExtra}
+
+          {onOpenScoreboard && (
+            <button
+              type="button"
+              onClick={onOpenScoreboard}
+              aria-label="Rekod Menang Kalah"
+              title="Rekod Menang & Kalah"
+              className={[
+                'rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer shrink-0',
+                hasScoreboard
+                  ? 'bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/45 text-amber-200'
+                  : 'bg-emerald-900/60 hover:bg-emerald-800/70 border-emerald-400/20 text-emerald-100',
+                topBarExtra ? 'h-7 w-7 sm:h-8 xl:w-auto xl:px-2.5' : 'h-8 w-8 sm:w-auto sm:px-2.5',
+              ].join(' ')}
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className={topBarExtra ? 'hidden xl:inline' : 'hidden sm:inline'}>Rekod</span>
+            </button>
+          )}
 
           <button
             type="button"

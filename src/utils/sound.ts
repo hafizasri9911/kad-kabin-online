@@ -11,6 +11,23 @@ class SoundManager {
     } catch {
       this.enabled = true;
     }
+    this.attachLifecycleUnlock();
+  }
+
+  private attachLifecycleUnlock(): void {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const resumeIfNeeded = () => {
+      if (this.enabled && this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        resumeIfNeeded();
+      }
+    });
+    window.addEventListener('pageshow', resumeIfNeeded);
+    window.addEventListener('pointerdown', resumeIfNeeded, { passive: true });
   }
 
   isEnabled(): boolean {

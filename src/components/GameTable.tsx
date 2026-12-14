@@ -3,6 +3,11 @@ import { Eye, Flag } from 'lucide-react';
 import { getValidCards, isCardCutting } from '../engine/rules';
 import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
+import {
+  mapScoreboardToPlayers,
+  type RoomMember,
+  type RoomScoreboard,
+} from '../online/roomApi';
 import { sound } from '../utils/sound';
 import { DealAnimation } from './DealAnimation';
 import { EmojiFloatingFeed, type EmojiBurst } from './EmojiReactions';
@@ -11,6 +16,7 @@ import { OpponentsZone } from './OpponentsZone';
 import { PlayerHand } from './PlayerHand';
 import { RoundLogDrawer } from './RoundLogDrawer';
 import { RulesModal } from './RulesModal';
+import { ScoreboardModal } from './ScoreboardModal';
 import { SettingsModal } from './SettingsModal';
 import { TableArena } from './TableArena';
 import { TopBar } from './TopBar';
@@ -29,6 +35,8 @@ interface GameTableProps {
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
   emojiBursts?: readonly EmojiBurst[];
+  scoreboard?: RoomScoreboard | null;
+  roomMembers?: Record<string, RoomMember>;
   onPlayCard: (cardId: string) => void;
   onSendEmoji?: (emoji: string) => void;
   onRequestTransfer?: (targetId: string, mode: TransferMode) => void;
@@ -54,6 +62,8 @@ export function GameTable({
   speakingIds,
   voiceIds,
   emojiBursts = [],
+  scoreboard = null,
+  roomMembers,
   onPlayCard,
   onSendEmoji,
   onRequestTransfer,
@@ -69,6 +79,7 @@ export function GameTable({
   const [showRules, setShowRules] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showScoreboard, setShowScoreboard] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
@@ -160,6 +171,13 @@ export function GameTable({
     onPlayCard(cardId);
   };
 
+  const scoresByPlayerId = useMemo(
+    () => mapScoreboardToPlayers(scoreboard, view.players, roomMembers),
+    [scoreboard, view.players, roomMembers]
+  );
+
+  const hasScoreboard = Object.keys(scoreboard?.entries ?? {}).length > 0;
+
   return (
     <main className="felt-surface h-[100dvh] w-full overflow-hidden flex flex-col relative">
       <TopBar
@@ -167,7 +185,9 @@ export function GameTable({
         turnDirection={view.turnDirection}
         discardedCount={view.discardPile.length}
         isGameOver={view.phase === 'game_over'}
+        hasScoreboard={hasScoreboard}
         topBarExtra={topBarExtra}
+        onOpenScoreboard={() => setShowScoreboard(true)}
         onOpenRules={() => setShowRules(true)}
         onOpenLog={() => setShowLog(true)}
         onOpenSettings={() => setShowSettings(true)}
@@ -186,6 +206,7 @@ export function GameTable({
         speakingIds={speakingIds}
         voiceIds={voiceIds}
         latestEmojiByUid={latestEmojiByUid}
+        scoresByPlayerId={scoresByPlayerId}
         canInitiateTransfer={canInitiateTransfer}
         onSelectOpponent={(pid) => openTransferFor(pid)}
       />
@@ -211,6 +232,7 @@ export function GameTable({
           myId={myId}
           validCardIds={validCardIds}
           selectedCardId={selectedCardId}
+          myScore={scoresByPlayerId[myId] ?? null}
           handLocked={handLocked}
           fastBotSpeed={fastBotSpeed}
           canOpenTransfer={canInitiateTransfer}
@@ -308,12 +330,18 @@ export function GameTable({
           myId={myId}
           canRestart={canRestart}
           exitLabel={exitLabel}
+          scoresByPlayerId={scoresByPlayerId}
           onPlayAgain={onPlayAgain}
           onReturnToRoomLobby={onReturnToRoomLobby}
           onBackToLobby={onExit}
         />
       )}
 
+      <ScoreboardModal
+        open={showScoreboard}
+        scoreboard={scoreboard}
+        onClose={() => setShowScoreboard(false)}
+      />
       <RulesModal open={showRules} onClose={() => setShowRules(false)} />
       <RoundLogDrawer open={showLog} logs={view.logs} onClose={() => setShowLog(false)} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />

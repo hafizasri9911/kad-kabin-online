@@ -30,8 +30,8 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-emerald-400/15">
               <div>
-                <h2 className="text-lg font-black text-white">Peraturan Permainan Kabin</h2>
-                <p className="text-xs text-emerald-200/75">Versi &ldquo;Kabin!!&rdquo; &amp; Ambil/Offer Kad</p>
+                <h2 className="text-lg font-black text-white">Peraturan Kabin</h2>
+                <p className="text-xs text-emerald-200/75">Ringkasan pusingan &amp; cara bermain</p>
               </div>
               <button
                 type="button"

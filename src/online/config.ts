@@ -31,11 +31,17 @@ export function getIceServers(): RTCIceServer[] {
   const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL as string | undefined;
 
   if (turnUrl) {
-    servers.push({
-      urls: turnUrl,
-      ...(turnUsername ? { username: turnUsername } : {}),
-      ...(turnCredential ? { credential: turnCredential } : {}),
-    });
+    const urls = turnUrl
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      servers.push({
+        urls: urls.length === 1 ? urls[0] : urls,
+        ...(turnUsername ? { username: turnUsername } : {}),
+        ...(turnCredential ? { credential: turnCredential } : {}),
+      });
+    }
   }
 
   return servers;

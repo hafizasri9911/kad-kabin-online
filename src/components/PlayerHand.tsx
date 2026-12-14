@@ -3,6 +3,7 @@ import { ArrowLeftRight, CheckCircle2, FastForward, Flag, Flame, Send } from 'lu
 import { formatCard, isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
 import { isCardCutting } from '../engine/rules';
 import type { Card, GameState } from '../engine/types';
+import type { RoomScoreEntry } from '../online/roomApi';
 import { PlayingCard } from './PlayingCard';
 
 interface PlayerHandProps {
@@ -10,6 +11,7 @@ interface PlayerHandProps {
   myId: string;
   validCardIds: Set<string>;
   selectedCardId: string | null;
+  myScore?: RoomScoreEntry | null;
   handLocked?: boolean;
   fastBotSpeed?: boolean;
   canOpenTransfer?: boolean;
@@ -26,6 +28,7 @@ export function PlayerHand({
   myId,
   validCardIds,
   selectedCardId,
+  myScore,
   handLocked = false,
   fastBotSpeed = false,
   canOpenTransfer = false,
@@ -172,6 +175,11 @@ export function PlayerHand({
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-900/90 border border-emerald-300/20 text-[11px] font-black text-amber-200 shrink-0">
               {me.name} • {handLen} Kad
+              {myScore && myScore.games > 0 && (
+                <span className="text-[10px] font-bold text-emerald-200/80">
+                  ({myScore.wins}M·{myScore.losses}K)
+                </span>
+              )}
             </span>
             <span
               className={[

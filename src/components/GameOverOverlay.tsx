@@ -3,12 +3,14 @@ import { DoorOpen, Eye, Flame, Home, RotateCcw, ShieldCheck, Trophy } from 'luci
 import { formatCard } from '../engine/deck';
 import { getRankedResults } from '../engine/rules';
 import type { GameState } from '../engine/types';
+import type { RoomScoreEntry } from '../online/roomApi';
 
 interface GameOverOverlayProps {
   state: GameState;
   myId: string;
   canRestart: boolean;
   exitLabel?: string;
+  scoresByPlayerId?: Record<string, RoomScoreEntry>;
   onPlayAgain?: () => void;
   onReturnToRoomLobby?: () => void;
   onBackToLobby: () => void;
@@ -19,6 +21,7 @@ export function GameOverOverlay({
   myId,
   canRestart,
   exitLabel = 'Lobi',
+  scoresByPlayerId,
   onPlayAgain,
   onReturnToRoomLobby,
   onBackToLobby,
@@ -64,10 +67,10 @@ export function GameOverOverlay({
           </div>
           <h2 className="text-2xl font-black text-white tracking-tight">
             {isSpectator
-              ? 'Permainan Tamat!'
+              ? 'Permainan Tamat'
               : meWon
-                ? 'Tahniah, Anda Selamat!'
-                : 'Alamak, Anda KALAH!'}
+                ? 'Anda Selamat'
+                : 'Anda Kalah'}
           </h2>
           <p className="text-xs text-emerald-100/80 mt-1">
             {isSpectator
@@ -129,9 +132,16 @@ export function GameOverOverlay({
                   </div>
 
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-white truncate">
-                      {player.name} {isMe && '(Anda)'}
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-sm font-bold text-white truncate">
+                        {player.name} {isMe && '(Anda)'}
+                      </p>
+                      {scoresByPlayerId?.[player.id] && scoresByPlayerId[player.id].games > 0 && (
+                        <span className="px-1.5 py-[1px] rounded bg-black/25 text-[10px] font-bold text-amber-200/90 shrink-0">
+                          {scoresByPlayerId[player.id].wins}M·{scoresByPlayerId[player.id].losses}K
+                        </span>
+                      )}
+                    </div>
                     {isKabin && player.hand.length > 0 && (
                       <p className="text-[10px] text-rose-200/80 truncate">
                         Baki: {player.hand.slice(0, 6).map(formatCard).join(' ')}

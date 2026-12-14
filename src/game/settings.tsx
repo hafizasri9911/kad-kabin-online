@@ -17,15 +17,15 @@ export const BOT_DIFFICULTY_OPTIONS: ReadonlyArray<{
   label: string;
   desc: string;
 }> = [
-  { id: 'easy', label: 'Easy', desc: 'Santai & rawak — sesuai untuk belajar.' },
-  { id: 'medium', label: 'Medium', desc: 'Seimbang — elak kad tertinggi pada lewat pusingan.' },
-  { id: 'hard', label: 'Hard', desc: 'Kira kad dibuang & cepat kosongkan bunga tunggal.' },
-  { id: 'very_hard', label: 'Very Hard', desc: 'Ingat pemain yang sudah habis bunga untuk elak Kabin!!.' },
-  { id: 'hardcore', label: 'Hardcore', desc: 'Kira kad penuh, perangkap pemain kad sikit & taktik kejam.' },
+  { id: 'easy', label: 'Easy', desc: 'Corak rawak dan santai.' },
+  { id: 'medium', label: 'Medium', desc: 'Permainan seimbang untuk sesi biasa.' },
+  { id: 'hard', label: 'Hard', desc: 'Menjejak kad buangan dan bunga tunggal.' },
+  { id: 'very_hard', label: 'Very Hard', desc: 'Mengesan bunga kosong pemain lain.' },
+  { id: 'hardcore', label: 'Hardcore', desc: 'Pengiraan kad penuh serta taktik perangkap.' },
   {
     id: 'extreme_hardcore',
     label: 'Extreme Hardcore',
-    desc: 'Baca rentak setiap pusingan, ingat kad dikutip, kira kebarangkalian & perangkap maut.',
+    desc: 'Analisis penuh, pembacaan taktikal & kawalan tawaran kad.',
   },
 ];
 

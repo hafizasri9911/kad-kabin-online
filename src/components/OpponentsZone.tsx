@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Bot, CheckCircle2, Flame, Headphones } from 'lucide-react';
 import type { GamePhase, Player, RoundResolution } from '../engine/types';
+import type { RoomScoreEntry } from '../online/roomApi';
 import { CardBack } from './CardBack';
 
 export function getOpponentsInSeatOrder(players: readonly Player[], myId: string): Player[] {
@@ -24,6 +25,7 @@ interface OpponentsZoneProps {
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
   latestEmojiByUid?: Record<string, string>;
+  scoresByPlayerId?: Record<string, RoomScoreEntry>;
   canInitiateTransfer?: boolean;
   onSelectOpponent?: (playerId: string) => void;
 }
@@ -45,6 +47,7 @@ export function OpponentsZone({
   speakingIds,
   voiceIds,
   latestEmojiByUid,
+  scoresByPlayerId,
   canInitiateTransfer = false,
   onSelectOpponent,
 }: OpponentsZoneProps) {
@@ -188,6 +191,11 @@ export function OpponentsZone({
                     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-emerald-900/90 border border-emerald-300/20 text-[10px] font-extrabold text-amber-200">
                       {opp.hand.length}
                     </span>
+                    {scoresByPlayerId?.[opp.id] && scoresByPlayerId[opp.id].games > 0 && !compactMode && (
+                      <span className="text-[9px] font-bold text-emerald-200/75 whitespace-nowrap">
+                        {scoresByPlayerId[opp.id].wins}M·{scoresByPlayerId[opp.id].losses}K
+                      </span>
+                    )}
                     {isTurn && (
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
                     )}

@@ -30,8 +30,48 @@ export interface PublicRoomSummary {
   humanCount: number;
   botCount: number;
   hostOnline: boolean;
+  hasPassword?: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface RoomScoreEntry {
+  key: string;
+  name: string;
+  avatarColor: string;
+  isHuman: boolean;
+  wins: number;
+  firsts: number;
+  losses: number;
+  games: number;
+}
+
+export interface RoomScoreboard {
+  lastGameId: string;
+  entries: Record<string, RoomScoreEntry>;
+}
+
+export interface GlobalPlayerStat {
+  clientId: string;
+  shortTag: string;
+  lastUid: string;
+  currentName: string;
+  aliases: string[];
+  wins: number;
+  firstPlaceWins: number;
+  losses: number;
+  gamesPlayed: number;
+  lastPlayedAt: number;
+}
+
+export class RoomPasswordRequiredError extends Error {
+  readonly code = 'PASSWORD_REQUIRED';
+  readonly roomCode: string;
+
+  constructor(roomCode: string) {
+    super(`Bilik ${roomCode} dilindungi kata laluan.`);
+    this.roomCode = roomCode;
+  }
 }
 
 export interface EmojiPayload {
@@ -52,6 +92,7 @@ export interface RoomMeta {
   turnDirection?: TurnDirection;
   botDifficulty?: BotDifficulty;
   randomSeats?: boolean;
+  hasPassword?: boolean;
   createdAt: number;
 }
 
@@ -180,10 +221,20 @@ function generateRoomCode(): string {
   return code;
 }
 
-export async function createRoom(db: Database, uid: string, rawName: string): Promise<string> {
+export async function createRoom(
+  db: Database,
+  uid: string,
+  rawName: string,
+  rawPassword?: string
+): Promise<string> {
   const name = rawName.trim();
   if (!name) {
     throw new Error('Sila masukkan nama anda dahulu.');
+  }
+
+  const password = rawPassword?.trim() ?? '';
+  if (password.length > 0 && (password.length < 3 || password.length > 24)) {
+    throw new Error('Kata laluan bilik mesti 3–24 aksara.');
   }
 
   let code = '';
@@ -207,6 +258,7 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
     turnDirection: 'kiri',
     botDifficulty: 'medium',
     randomSeats: true,
+    hasPassword: password.length > 0,
     createdAt: Date.now(),
   };
 
@@ -219,10 +271,39 @@ export async function createRoom(db: Database, uid: string, rawName: string): Pr
   };
 
   await set(ref(db, `rooms/${code}/meta`), meta);
+  if (password.length > 0) {
+    await set(ref(db, `rooms/${code}/secret`), { password });
+  }
   await set(ref(db, `rooms/${code}/members/${uid}`), member);
   await syncRoomListSummary(db, code, meta, { [uid]: member }).catch(() => {});
 
   return code;
+}
+
+export async function setRoomPassword(
+  db: Database,
+  code: string,
+  rawPassword: string | null
+): Promise<void> {
+  const password = rawPassword?.trim() ?? '';
+  if (password.length > 0) {
+    if (password.length < 3 || password.length > 24) {
+      throw new Error('Kata laluan bilik mesti 3–24 aksara.');
+    }
+    await set(ref(db, `rooms/${code}/secret`), { password });
+    await set(ref(db, `rooms/${code}/meta/hasPassword`), true);
+    await update(ref(db, `roomList/${code}`), {
+      hasPassword: true,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+  } else {
+    await remove(ref(db, `rooms/${code}/secret`)).catch(() => {});
+    await set(ref(db, `rooms/${code}/meta/hasPassword`), false);
+    await update(ref(db, `roomList/${code}`), {
+      hasPassword: false,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+  }
 }
 
 export async function syncRoomListSummary(
@@ -248,6 +329,7 @@ export async function syncRoomListSummary(
     humanCount,
     botCount: meta.botCount ?? 0,
     hostOnline,
+    hasPassword: Boolean(meta.hasPassword),
     createdAt: meta.createdAt ?? Date.now(),
     updatedAt: Date.now(),
   };
@@ -259,25 +341,30 @@ export function subscribeRoomList(
   db: Database,
   onRooms: (rooms: PublicRoomSummary[]) => void
 ): () => void {
-  return onValue(ref(db, 'roomList'), (snap) => {
-    const val = (snap.val() ?? {}) as Record<string, PublicRoomSummary>;
-    const list = Object.entries(val)
-      .map(([code, r]) => ({ ...r, code: r.code || code }))
-      .filter((r) => r.status === 'lobby' || r.status === 'playing')
-      .sort((a, b) => {
-        if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
-        if (a.hostOnline !== b.hostOnline) return a.hostOnline ? -1 : 1;
-        return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-      });
-    onRooms(list);
-  });
+  return onValue(
+    ref(db, 'roomList'),
+    (snap) => {
+      const val = (snap.val() ?? {}) as Record<string, PublicRoomSummary>;
+      const list = Object.entries(val)
+        .map(([code, r]) => ({ ...r, code: r.code || code }))
+        .filter((r) => r.status === 'lobby' || r.status === 'playing')
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+          if (a.hostOnline !== b.hostOnline) return a.hostOnline ? -1 : 1;
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+        });
+      onRooms(list);
+    },
+    () => {}
+  );
 }
 
 export async function joinRoom(
   db: Database,
   rawCode: string,
   uid: string,
-  rawName: string
+  rawName: string,
+  rawPassword?: string
 ): Promise<string> {
   const code = rawCode.trim().toUpperCase();
   if (!code) {
@@ -303,6 +390,19 @@ export async function joinRoom(
 
   const clientId = getOrCreateClientId();
   const normName = name.toLowerCase();
+
+  // Verify room password for non-host new visitors when hasPassword is enabled
+  if (!members[uid] && uid !== meta.hostUid && meta.hasPassword) {
+    const pw = rawPassword?.trim() ?? '';
+    if (!pw) {
+      throw new RoomPasswordRequiredError(code);
+    }
+    try {
+      await set(ref(db, `rooms/${code}/joinAuth/${uid}`), { password: pw });
+    } catch {
+      throw new Error('Kata laluan bilik salah.');
+    }
+  }
 
   // Rejoin if already a member (even if game is already playing)
   if (members[uid]) {
@@ -638,6 +738,158 @@ export async function adminDeleteRoom(db: Database, rawCode: string): Promise<vo
   }
   await remove(ref(db, `rooms/${code}`));
   await remove(ref(db, `roomList/${code}`)).catch(() => {});
+}
+
+export function getScoreKeyForPlayer(
+  player: GameState['players'][number],
+  members?: Record<string, RoomMember>
+): string {
+  if (player.isHuman) {
+    const cid = members?.[player.id]?.clientId?.trim();
+    return cid ? cid : `h:${player.id}`;
+  }
+  const cleanName = player.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  return `bot:${cleanName || player.id}`;
+}
+
+export function computeUpdatedScoreboard(
+  prev: RoomScoreboard | null,
+  finishedState: GameState,
+  members?: Record<string, RoomMember>
+): RoomScoreboard {
+  if (finishedState.phase !== 'game_over') {
+    return prev ?? { lastGameId: '', entries: {} };
+  }
+  if (prev && prev.lastGameId === finishedState.gameId) {
+    return prev;
+  }
+
+  const entries: Record<string, RoomScoreEntry> = { ...(prev?.entries ?? {}) };
+
+  for (const player of finishedState.players) {
+    const rawKey = getScoreKeyForPlayer(player, members);
+    // Firebase keys cannot contain . # $ [ ] /
+    const safeKey = rawKey.replace(/[.#$[\]/]/g, '_');
+    const existing = entries[safeKey];
+    const isWin = player.status === 'safe';
+    const isFirst = isWin && player.safeOrder === 1;
+    const isLoss = player.status === 'kabin';
+
+    entries[safeKey] = {
+      key: safeKey,
+      name: player.name,
+      avatarColor: player.avatarColor,
+      isHuman: player.isHuman,
+      wins: (existing?.wins ?? 0) + (isWin ? 1 : 0),
+      firsts: (existing?.firsts ?? 0) + (isFirst ? 1 : 0),
+      losses: (existing?.losses ?? 0) + (isLoss ? 1 : 0),
+      games: (existing?.games ?? 0) + 1,
+    };
+  }
+
+  return {
+    lastGameId: finishedState.gameId,
+    entries,
+  };
+}
+
+export function mapScoreboardToPlayers(
+  scoreboard: RoomScoreboard | null,
+  players: readonly GameState['players'][number][],
+  members?: Record<string, RoomMember>
+): Record<string, RoomScoreEntry> {
+  const result: Record<string, RoomScoreEntry> = {};
+  if (!scoreboard) return result;
+  for (const p of players) {
+    const safeKey = getScoreKeyForPlayer(p, members).replace(/[.#$[\]/]/g, '_');
+    const entry = scoreboard.entries[safeKey];
+    if (entry) {
+      result[p.id] = entry;
+    }
+  }
+  return result;
+}
+
+export async function recordOnlineGameResult(
+  db: Database,
+  code: string,
+  finishedState: GameState,
+  members: Record<string, RoomMember>,
+  prevScoreboard: RoomScoreboard | null
+): Promise<RoomScoreboard> {
+  const nextBoard = computeUpdatedScoreboard(prevScoreboard, finishedState, members);
+  await set(ref(db, `rooms/${code}/scoreboard`), nextBoard).catch(() => {});
+
+  const now = Date.now();
+  const humans = finishedState.players.filter((p) => p.isHuman);
+
+  await Promise.all(
+    humans.map(async (player) => {
+      const rawClientId = members[player.id]?.clientId?.trim() || `uid-${player.id}`;
+      const safeClientId = rawClientId.replace(/[.#$[\]/]/g, '_');
+      const statRef = ref(db, `playerStats/${safeClientId}`);
+
+      try {
+        const snap = await get(statRef);
+        const existing = snap.exists() ? (snap.val() as Partial<GlobalPlayerStat>) : null;
+        const prevName = existing?.currentName?.trim();
+        const prevAliases = Array.isArray(existing?.aliases) ? existing!.aliases : [];
+        const aliasSet = new Set<string>(prevAliases);
+        if (prevName && prevName.toLowerCase() !== player.name.trim().toLowerCase()) {
+          aliasSet.add(prevName);
+        }
+        aliasSet.delete(player.name.trim());
+        const aliases = Array.from(aliasSet).slice(-5);
+
+        const isWin = player.status === 'safe';
+        const isFirst = isWin && player.safeOrder === 1;
+        const isLoss = player.status === 'kabin';
+
+        const nextStat: GlobalPlayerStat = {
+          clientId: safeClientId,
+          shortTag: safeClientId.replace(/^cid-|^uid-/, '').slice(0, 6).toUpperCase() || 'PLY',
+          lastUid: player.id,
+          currentName: player.name.trim(),
+          aliases,
+          wins: (existing?.wins ?? 0) + (isWin ? 1 : 0),
+          firstPlaceWins: (existing?.firstPlaceWins ?? 0) + (isFirst ? 1 : 0),
+          losses: (existing?.losses ?? 0) + (isLoss ? 1 : 0),
+          gamesPlayed: (existing?.gamesPlayed ?? 0) + 1,
+          lastPlayedAt: now,
+        };
+
+        await set(statRef, nextStat);
+      } catch {
+        // Ignore individual stat write failures so game flow stays uninterrupted
+      }
+    })
+  );
+
+  return nextBoard;
+}
+
+export function subscribeGlobalPlayerStats(
+  db: Database,
+  onStats: (stats: GlobalPlayerStat[]) => void
+): () => void {
+  return onValue(
+    ref(db, 'playerStats'),
+    (snap) => {
+      const val = (snap.val() ?? {}) as Record<string, GlobalPlayerStat>;
+      const list = Object.values(val).map((item) => ({
+        ...item,
+        aliases: Array.isArray(item.aliases) ? item.aliases : [],
+      }));
+      onStats(list);
+    },
+    () => {}
+  );
+}
+
+export async function adminResetPlayerStat(db: Database, clientId: string): Promise<void> {
+  const cleanId = clientId.trim();
+  if (!cleanId) return;
+  await remove(ref(db, `playerStats/${cleanId}`));
 }
 
 export async function sendAction(

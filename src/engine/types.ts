@@ -99,6 +99,10 @@ export interface GameState {
   discardPile: Card[];
   knownVoidSuits: Record<string, Suit[]>;
   knownHeldCards?: Record<string, string[]>;
+  inferredMinRank?: Record<string, Partial<Record<Suit, number>>>;
+  inferredMaxOffSuitRank?: Record<string, number>;
+  aiTransferProposedBy?: string[];
+  lastAiTransferRound?: number;
   resolution: RoundResolution | null;
   pendingTransfer: PendingTransfer | null;
   safeCounter: number;

@@ -8,9 +8,10 @@ import {
 } from 'firebase/database';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmojiBurst } from '../components/EmojiReactions';
+import { chooseAiThinkDelay, chooseSmartBotEmoji } from '../engine/ai';
 import {
-  BOT_PROFILES,
   cancelCardTransfer,
+  pickRandomBotProfiles,
   playCard,
   requestCardTransfer,
   respondCardTransfer,
@@ -34,6 +35,7 @@ import {
   kickMember,
   leaveRoom,
   publishGame,
+  recordOnlineGameResult,
   returnRoomToLobby,
   sendAction,
   sendEmojiReaction,
@@ -43,6 +45,7 @@ import {
   sendTransferResponse,
   setBotCount,
   setRoomBotDifficulty,
+  setRoomPassword,
   setRoomRandomSeats,
   setRoomTurnDirection,
   setupPresence,
@@ -52,6 +55,7 @@ import {
   type EmojiPayload,
   type RoomMember,
   type RoomMeta,
+  type RoomScoreboard,
 } from './roomApi';
 import { buildViewState, type PublicGameState } from './serialize';
 
@@ -113,6 +117,7 @@ export interface OnlineRoomHook {
   view: GameState | null;
   presence: Record<string, boolean>;
   emojiBursts: EmojiBurst[];
+  scoreboard: RoomScoreboard | null;
   handLocked: boolean;
   hostOffline: boolean;
   closedByHost: boolean;
@@ -128,6 +133,7 @@ export interface OnlineRoomHook {
   updateTurnDirection: (dir: TurnDirection) => void;
   updateBotDifficulty: (diff: BotDifficulty) => void;
   updateRandomSeats: (random: boolean) => void;
+  updateRoomPassword: (password: string | null) => Promise<void>;
   kickPlayer: (targetUid: string) => void;
   startOrRestartGame: () => Promise<void>;
   returnToLobby: () => Promise<void>;
@@ -157,12 +163,21 @@ export function useOnlineRoom(
   const [kickedByHost, setKickedByHost] = useState(false);
   const [roomDeleted, setRoomDeleted] = useState(false);
   const [emojiBursts, setEmojiBursts] = useState<EmojiBurst[]>([]);
+  const [scoreboard, setScoreboard] = useState<RoomScoreboard | null>(null);
+  const scoreboardRef = useRef<RoomScoreboard | null>(null);
+  scoreboardRef.current = scoreboard;
   const seenEmojiIdsRef = useRef<Set<string>>(new Set());
   const emojiCooldownRef = useRef<number>(0);
   const emojiLoadedRef = useRef(false);
+  const lastBotEmojiAtRef = useRef<number>(0);
+  const botEmojiCountRef = useRef<number>(0);
+  const lastBotReactLogIdRef = useRef<string | null>(null);
+  const recordedGameIdRef = useRef<string | null>(null);
   const wasMemberRef = useRef(false);
   const hadMetaRef = useRef(false);
   const exitingRef = useRef(false);
+  const hostStateRef = useRef<GameState | null>(null);
+  hostStateRef.current = hostState;
 
   const isHost = meta?.hostUid === uid;
   const closedByHost = meta?.status === 'closed';
@@ -283,9 +298,22 @@ export function useOnlineRoom(
       }
     });
 
+    const unsubScoreboard = onValue(
+      ref(db, `rooms/${code}/scoreboard`),
+      (snap) => {
+        if (!snap.exists()) {
+          setScoreboard(null);
+          return;
+        }
+        setScoreboard(snap.val() as RoomScoreboard);
+      },
+      () => {}
+    );
+
     return () => {
       unsubState();
       unsubHand();
+      unsubScoreboard();
     };
   }, [db, code, uid, isMember]);
 
@@ -369,12 +397,77 @@ export function useOnlineRoom(
   // Host: pause driver for 1500ms whenever a new gameId starts (deal animation)
   useEffect(() => {
     if (!isHost || !hostState) return;
+    botEmojiCountRef.current = 0;
+    lastBotEmojiAtRef.current = 0;
     if (hostState.roundNumber === 1 && hostState.tableCards.length === 0) {
       setDealPaused(true);
       const t = window.setTimeout(() => setDealPaused(false), 1500);
       return () => window.clearTimeout(t);
     }
   }, [isHost, hostState?.gameId]);
+
+  // Host: record game_over scoreboard + persistent playerStats once per gameId
+  useEffect(() => {
+    if (!isHost || !hostState || hostState.phase !== 'game_over') return;
+    if (recordedGameIdRef.current === hostState.gameId) return;
+    recordedGameIdRef.current = hostState.gameId;
+    recordOnlineGameResult(
+      db,
+      code,
+      hostState,
+      membersRef.current,
+      scoreboardRef.current
+    )
+      .then((nextBoard) => setScoreboard(nextBoard))
+      .catch(() => {});
+  }, [db, code, isHost, hostState]);
+
+  // Host: context-aware bot emoji reactions (big cuts / #1 safe only, max 4/game, 20s cooldown)
+  useEffect(() => {
+    if (!isHost || !hostState) return;
+    const lastLog = hostState.logs[hostState.logs.length - 1];
+    if (!lastLog || lastLog.id === lastBotReactLogIdRef.current) return;
+
+    let pick: { botId: string; botName: string; emoji: string } | null = null;
+    if (hostState.phase === 'round_resolving' && hostState.resolution?.type === 'cut') {
+      lastBotReactLogIdRef.current = lastLog.id;
+      pick = chooseSmartBotEmoji({
+        event: 'cut',
+        players: hostState.players,
+        roundNumber: hostState.roundNumber,
+        actorId: hostState.resolution.cutterId,
+        pickupPlayerId: hostState.resolution.pickupPlayerId,
+        pickupCount: hostState.resolution.pickupCount,
+        lastBotEmojiAt: lastBotEmojiAtRef.current,
+        botEmojiCount: botEmojiCountRef.current,
+      });
+    } else if (lastLog.type === 'safe') {
+      const winner = hostState.players.find(
+        (p) => !p.isHuman && p.status === 'safe' && p.safeOrder === 1
+      );
+      if (winner) {
+        lastBotReactLogIdRef.current = lastLog.id;
+        pick = chooseSmartBotEmoji({
+          event: 'safe',
+          players: hostState.players,
+          roundNumber: hostState.roundNumber,
+          actorId: winner.id,
+          safeOrder: winner.safeOrder,
+          lastBotEmojiAt: lastBotEmojiAtRef.current,
+          botEmojiCount: botEmojiCountRef.current,
+        });
+      }
+    }
+
+    if (!pick) return;
+    lastBotEmojiAtRef.current = Date.now();
+    botEmojiCountRef.current += 1;
+    const selected = pick;
+    const t = window.setTimeout(() => {
+      sendEmojiReaction(db, code, selected.botId, selected.botName, selected.emoji).catch(() => {});
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [db, code, isHost, hostState]);
 
   // Host: publish state changes to RTDB
   useEffect(() => {
@@ -435,7 +528,9 @@ export function useOnlineRoom(
   const getAutoDelay = useCallback(
     (player: Player): number | null => {
       if (!player.isHuman) {
-        return 650 + Math.floor(Math.random() * 250);
+        const cur = hostStateRef.current;
+        if (!cur) return 650 + Math.floor(Math.random() * 250);
+        return chooseAiThinkDelay(cur, player.id, false);
       }
       if (player.id !== uid) {
         const mem = membersRef.current[player.id];
@@ -613,6 +708,14 @@ export function useOnlineRoom(
     [db, code, isHost]
   );
 
+  const updateRoomPassword = useCallback(
+    async (password: string | null) => {
+      if (!isHost) return;
+      await setRoomPassword(db, code, password);
+    },
+    [db, code, isHost]
+  );
+
   // Host: auto-prune redundant duplicate lobby entries & stale offline lobby ghosts
   useEffect(() => {
     if (!isHost || !meta) return;
@@ -659,8 +762,27 @@ export function useOnlineRoom(
       emojiCooldownRef.current = now;
       const myName = membersRef.current[uid]?.name ?? meta?.hostName ?? 'Pemain';
       sendEmojiReaction(db, code, uid, myName, emoji).catch(() => {});
+
+      const cur = hostStateRef.current;
+      if (isHost && cur) {
+        const pick = chooseSmartBotEmoji({
+          event: 'human_emoji',
+          players: cur.players,
+          roundNumber: cur.roundNumber,
+          lastBotEmojiAt: lastBotEmojiAtRef.current,
+          botEmojiCount: botEmojiCountRef.current,
+        });
+        if (pick) {
+          lastBotEmojiAtRef.current = Date.now();
+          botEmojiCountRef.current += 1;
+          const selected = pick;
+          window.setTimeout(() => {
+            sendEmojiReaction(db, code, selected.botId, selected.botName, selected.emoji).catch(() => {});
+          }, 900);
+        }
+      }
     },
-    [db, code, uid, meta?.hostName]
+    [db, code, uid, isHost, meta?.hostName]
   );
 
   const startOrRestartGame = useCallback(async () => {
@@ -677,16 +799,16 @@ export function useOnlineRoom(
 
     const maxBots = Math.max(0, 8 - humanSeats.length);
     const botTotal = Math.min(maxBots, meta.botCount);
-    const botSeats: SeatInfo[] = [];
-    for (let i = 0; i < botTotal; i++) {
-      const profile = BOT_PROFILES[i % BOT_PROFILES.length];
-      botSeats.push({
-        id: `bot-${i + 1}`,
-        name: profile.name,
-        isHuman: false,
-        avatarColor: profile.avatarColor,
-      });
-    }
+    const randomBots = pickRandomBotProfiles(
+      botTotal,
+      humanSeats.map((h) => h.name)
+    );
+    const botSeats: SeatInfo[] = randomBots.map((profile, i) => ({
+      id: `bot-${i + 1}`,
+      name: profile.name,
+      isHuman: false,
+      avatarColor: profile.avatarColor,
+    }));
 
     const baseSeats = [...humanSeats, ...botSeats];
     if (baseSeats.length < 3 || baseSeats.length > 8) return;
@@ -750,6 +872,7 @@ export function useOnlineRoom(
     view,
     presence,
     emojiBursts,
+    scoreboard,
     handLocked,
     hostOffline,
     closedByHost,
@@ -765,6 +888,7 @@ export function useOnlineRoom(
     updateTurnDirection,
     updateBotDifficulty,
     updateRandomSeats,
+    updateRoomPassword,
     kickPlayer,
     startOrRestartGame,
     returnToLobby,

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameTable } from '../components/GameTable';
 import { VoiceControls } from '../components/VoiceControls';
 import { getFirebase, type FirebaseContext } from './firebase';
-import { createRoom, joinRoom } from './roomApi';
+import { createRoom, joinRoom, RoomPasswordRequiredError } from './roomApi';
 import { RoomEntry } from './RoomEntry';
 import { RoomLobby } from './RoomLobby';
 import { useOnlineRoom } from './useOnlineRoom';
@@ -42,6 +42,7 @@ export default function OnlineFlow({
   const [busy, setBusy] = useState(false);
   const [checkingRejoin, setCheckingRejoin] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
+  const [pendingPasswordCode, setPendingPasswordCode] = useState<string | null>(null);
   const checkedRejoinCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -101,32 +102,41 @@ export default function OnlineFlow({
     };
   }, [fb, initialRoomCode, activeCode, playerName]);
 
-  const handleCreateRoom = useCallback(async () => {
-    if (!fb) return;
-    setBusy(true);
-    setEntryError(null);
-    try {
-      const code = await createRoom(fb.db, fb.uid, playerName);
-      updateRoomUrl(code);
-      setActiveCode(code);
-    } catch (err) {
-      setEntryError(err instanceof Error ? err.message : 'Gagal mencipta bilik.');
-    } finally {
-      setBusy(false);
-    }
-  }, [fb, playerName]);
-
-  const handleJoinRoom = useCallback(
-    async (rawCode: string) => {
+  const handleCreateRoom = useCallback(
+    async (password?: string) => {
       if (!fb) return;
       setBusy(true);
       setEntryError(null);
       try {
-        const code = await joinRoom(fb.db, rawCode, fb.uid, playerName);
+        const code = await createRoom(fb.db, fb.uid, playerName, password);
+        setPendingPasswordCode(null);
         updateRoomUrl(code);
         setActiveCode(code);
       } catch (err) {
-        setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+        setEntryError(err instanceof Error ? err.message : 'Gagal mencipta bilik.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [fb, playerName]
+  );
+
+  const handleJoinRoom = useCallback(
+    async (rawCode: string, password?: string) => {
+      if (!fb) return;
+      setBusy(true);
+      setEntryError(null);
+      try {
+        const code = await joinRoom(fb.db, rawCode, fb.uid, playerName, password);
+        setPendingPasswordCode(null);
+        updateRoomUrl(code);
+        setActiveCode(code);
+      } catch (err) {
+        if (err instanceof RoomPasswordRequiredError) {
+          setPendingPasswordCode(err.roomCode);
+        } else {
+          setEntryError(err instanceof Error ? err.message : 'Gagal menyertai bilik.');
+        }
       } finally {
         setBusy(false);
       }
@@ -164,11 +174,13 @@ export default function OnlineFlow({
         uid={fb.uid}
         playerName={playerName}
         initialCode={initialRoomCode ?? ''}
+        pendingPasswordCode={pendingPasswordCode}
         busy={busy}
         error={entryError}
         onChangeName={onChangeName}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
+        onClearPendingPassword={() => setPendingPasswordCode(null)}
         onBack={onExit}
       />
     );
@@ -270,6 +282,8 @@ function ActiveRoomView({
         speakingIds={voice.speakingIds}
         voiceIds={voice.voiceIds}
         emojiBursts={room.emojiBursts}
+        scoreboard={room.scoreboard}
+        roomMembers={room.members}
         onSendEmoji={room.sendEmoji}
         exitLabel="Keluar Bilik"
         topBarExtra={<VoiceControls voice={voice} compact />}
@@ -335,12 +349,14 @@ function ActiveRoomView({
       members={room.members}
       isHost={room.isHost}
       voice={voice}
+      scoreboard={room.scoreboard}
       emojiBursts={room.emojiBursts}
       onSendEmoji={room.sendEmoji}
       onChangeBots={room.updateBots}
       onChangeTurnDirection={room.updateTurnDirection}
       onChangeBotDifficulty={room.updateBotDifficulty}
       onChangeRandomSeats={room.updateRandomSeats}
+      onChangeRoomPassword={room.updateRoomPassword}
       onKickMember={room.kickPlayer}
       onStartGame={() => {
         room.startOrRestartGame().catch(() => {});

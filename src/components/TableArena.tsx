@@ -124,10 +124,10 @@ export function TableArena({
         {roundNumber === 1 && tableCards.length === 0 && (
           <div className="text-center px-4">
             <p className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">
-              Pusingan Pembukaan
+              Pusingan 1
             </p>
             <p className="text-xs text-emerald-100/75">
-              Pemegang <span className="font-black text-white">Sakk Spade (A♠)</span> wajib memulakan pusingan. Pemain tanpa Spade boleh terus <span className="font-black text-rose-300">KABIN!!</span>
+              Pemegang <span className="font-black text-white">Sakk Spade (A♠)</span> memulakan giliran.
             </p>
           </div>
         )}

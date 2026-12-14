@@ -10,9 +10,12 @@ import {
   joinRoom,
   kickMember,
   loginAdmin,
+  recordOnlineGameResult,
   returnRoomToLobby,
+  RoomPasswordRequiredError,
   sendEmojiReaction,
   setBotCount,
+  setRoomPassword,
   setRoomRandomSeats,
   setupInitialAdminPin,
   startGame,
@@ -160,11 +163,57 @@ describe.skipIf(!hasEmulator)('Firebase RTDB Security Rules', () => {
     // Even room Host cannot permanently delete rooms/$code tree without Admin access
     await expect(remove(ref(host.db, `rooms/${code}`))).rejects.toThrow();
 
+    // Password-protected rooms: block missing/wrong password, protect secret, allow correct password
+    const lockedCode = await createRoom(host.db, hostUid, 'Ali', 'rahsia123');
+    const guest2 = makeApp('test-locked-guest');
+    const guest2Cred = await signInAnonymously(guest2.auth);
+    const guest2Uid = guest2Cred.user.uid;
+
+    await expect(get(ref(guest2.db, `rooms/${lockedCode}/secret`))).rejects.toThrow();
+    await expect(joinRoom(guest2.db, lockedCode, guest2Uid, 'Zaki')).rejects.toThrow(
+      RoomPasswordRequiredError
+    );
+    await expect(joinRoom(guest2.db, lockedCode, guest2Uid, 'Zaki', 'salah999')).rejects.toThrow(
+      'Kata laluan bilik salah.'
+    );
+    await expect(
+      joinRoom(guest2.db, lockedCode, guest2Uid, 'Zaki', 'rahsia123')
+    ).resolves.toBe(lockedCode);
+
+    // Host can disable room password later, allowing open join without password
+    await expect(setRoomPassword(host.db, lockedCode, null)).resolves.toBeUndefined();
+    const guest3 = makeApp('test-unlocked-guest');
+    const guest3Cred = await signInAnonymously(guest3.auth);
+    await expect(joinRoom(guest3.db, lockedCode, guest3Cred.user.uid, 'Farah')).resolves.toBe(
+      lockedCode
+    );
+
+    // Player stats tracking with aliases across name changes + Admin-only leaderboard read
+    const finishedMockState = {
+      ...(await startGame(host.db, code, seats, 2)),
+      gameId: 'stat-g1',
+      phase: 'game_over' as const,
+      players: [
+        { id: hostUid, name: 'Ali', isHuman: true, avatarColor: '#10b981', hand: [], status: 'safe' as const, safeOrder: 1 },
+        { id: guestUid, name: 'BudiBaru', isHuman: true, avatarColor: '#38bdf8', hand: [], status: 'kabin' as const, safeOrder: null },
+      ],
+    };
+    const memSnap = await get(ref(host.db, `rooms/${code}/members`));
+    await expect(
+      recordOnlineGameResult(host.db, code, finishedMockState, memSnap.val() ?? {}, null)
+    ).resolves.toBeTruthy();
+
+    // Non-admin CANNOT read full /playerStats leaderboard; Admin CAN read it
+    await expect(get(ref(guest.db, 'playerStats'))).rejects.toThrow();
+    const adminStatsSnap = await get(ref(adminApp.db, 'playerStats'));
+    expect(adminStatsSnap.exists()).toBe(true);
+
     // Admin CAN permanently delete rooms/$code and roomList/$code
     await expect(adminDeleteRoom(adminApp.db, code)).resolves.toBeUndefined();
+    await expect(adminDeleteRoom(adminApp.db, lockedCode)).resolves.toBeUndefined();
     const deletedMetaSnap = await get(ref(adminApp.db, `rooms/${code}/meta`));
     const deletedListSnap = await get(ref(adminApp.db, `roomList/${code}`));
     expect(deletedMetaSnap.exists()).toBe(false);
     expect(deletedListSnap.exists()).toBe(false);
-  }, 20000);
+  }, 25000);
 });

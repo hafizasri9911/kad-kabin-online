@@ -11,23 +11,40 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getIceServers } from './config';
 
-interface SignalMessage {
+export interface SignalMessage {
   from: string;
+  fromJoinedAt?: number;
+  toJoinedAt?: number;
+  connId?: string;
   type: 'offer' | 'answer' | 'ice';
   payload: string;
+  ts?: number;
 }
 
-interface VoiceParticipant {
+export interface VoiceParticipant {
   muted?: boolean;
   joinedAt?: number;
 }
 
+interface EarlyIceItem {
+  connId?: string;
+  candidate: RTCIceCandidateInit;
+  ts: number;
+}
+
 interface PeerRecord {
+  connId: string;
   pc: RTCPeerConnection;
   peerJoinedAt: number | undefined;
   remoteDescSet: boolean;
+  localDescSignalSent: boolean;
   makingOffer: boolean;
+  offerSentAt: number;
+  lastAttemptAt: number;
+  timedOut: boolean;
   iceQueue: RTCIceCandidateInit[];
+  outgoingIceQueue: RTCIceCandidateInit[];
+  remoteStream: MediaStream;
   mediaEl: HTMLVideoElement | null;
   reconnectTimer: number | null;
   fallbackOfferTimer: number | null;
@@ -49,6 +66,30 @@ function isMobileDevice(): boolean {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMsg?: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      const err = new Error(timeoutMsg ?? 'Operasi tamat tempoh');
+      err.name = 'TimeoutError';
+      reject(err);
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function makeConnId(): string {
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export interface VoiceDiagnostics {
   connectedPeers: number;
   otherVoicePeers: number;
@@ -68,16 +109,25 @@ export class VoiceMesh {
 
   private peers = new Map<string, PeerRecord>();
   private participants: Record<string, VoiceParticipant> = {};
+  private earlyRemoteIce = new Map<string, EarlyIceItem[]>();
+  private retryCounts = new Map<string, number>();
+
   private joined = false;
   private muted = false;
   private noMic = false;
   private forceLoudspeaker: boolean = isMobileDevice();
-  private lastSelfSpeechTs = 0;
+  private selfJoinedAt = 0;
+  private joinGeneration = 0;
+  private recovering = false;
+  private lastResumeAttemptAt = 0;
 
   private signalChain: Promise<void> = Promise.resolve();
   private unsubSignals: (() => void) | null = null;
+  private unsubConnected: (() => void) | null = null;
   private speakingInterval: number | null = null;
+  private watchdogInterval: number | null = null;
   private unlockListenerAttached = false;
+  private detachLifecycleListeners: (() => void) | null = null;
 
   private onSpeakingChange: (ids: Set<string>) => void;
   private onNeedsTapChange: (needsTap: boolean) => void;
@@ -108,6 +158,25 @@ export class VoiceMesh {
     return this.forceLoudspeaker;
   }
 
+  private ensureAudioContextUnlocked(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      if (!this.audioCtx || this.audioCtx.state === 'closed') {
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
   private setupLocalAnalyser(stream: MediaStream): void {
     try {
       this.localSource?.disconnect();
@@ -124,22 +193,14 @@ export class VoiceMesh {
       this.localMonitorStream = null;
     }
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
+    const ctx = this.ensureAudioContextUnlocked();
+    if (!ctx) return;
 
     try {
-      if (!this.audioCtx || this.audioCtx.state === 'closed') {
-        this.audioCtx = new AudioCtx();
-      }
-      if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
-      }
       this.localMonitorStream = stream.clone();
-      this.localAnalyser = this.audioCtx.createAnalyser();
+      this.localAnalyser = ctx.createAnalyser();
       this.localAnalyser.fftSize = 256;
-      this.localSource = this.audioCtx.createMediaStreamSource(this.localMonitorStream);
+      this.localSource = ctx.createMediaStreamSource(this.localMonitorStream);
       this.localSource.connect(this.localAnalyser);
     } catch {
       // Ignore analyser errors
@@ -156,28 +217,34 @@ export class VoiceMesh {
     }
   }
 
-  private async acquireMicStream(antiEchoSpeakerMode: boolean): Promise<MediaStream | null> {
+  private async acquireMicStream(): Promise<MediaStream | null> {
     if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
       return null;
     }
-    return navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: { ideal: true },
-        noiseSuppression: { ideal: true },
-        // Disable AGC in loudspeaker mode so mic sensitivity does not pump speaker bleed
-        autoGainControl: { ideal: !antiEchoSpeakerMode },
-        channelCount: { ideal: 1 },
-      },
-    });
-  }
-
-  private getTargetRemoteVolume(now: number): number {
-    if (!this.forceLoudspeaker) return 1.0;
-    // Double-talk ducking + slight headroom prevents micro-speaker clipping & feedback loops
-    if (!this.muted && now - this.lastSelfSpeechTs < 380) {
-      return 0.48;
+    try {
+      return await withTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        }),
+        20000,
+        'Permintaan mikrofon tamat tempoh'
+      );
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'TimeoutError') {
+        throw err;
+      }
+      // Fallback to unconstrained audio when hardware/browser rejects echo/AGC options
+      return await withTimeout(
+        navigator.mediaDevices.getUserMedia({ audio: true }),
+        10000,
+        'Permintaan mikrofon tamat tempoh'
+      );
     }
-    return 0.88;
   }
 
   private applyPreferredSpeakerSink(el: HTMLMediaElement): void {
@@ -202,6 +269,129 @@ export class VoiceMesh {
       .catch(() => {});
   }
 
+  private attachLifecycleListeners(): void {
+    if (this.detachLifecycleListeners || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+
+    const onReturnToForeground = () => {
+      if (!this.joined) return;
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - this.lastResumeAttemptAt < 450) return;
+      this.lastResumeAttemptAt = now;
+      this.recoverAfterForeground().catch(() => {});
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        onReturnToForeground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onReturnToForeground);
+    window.addEventListener('focus', onReturnToForeground);
+
+    this.detachLifecycleListeners = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onReturnToForeground);
+      window.removeEventListener('focus', onReturnToForeground);
+    };
+  }
+
+  private attachConnectedWatcher(): void {
+    if (this.unsubConnected) return;
+    const connectedRef = ref(this.db, '.info/connected');
+    this.unsubConnected = onValue(
+      connectedRef,
+      (snap) => {
+        if (!this.joined || snap.val() !== true) return;
+        const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
+        onDisconnect(myPartRef).remove().catch(() => {});
+        // Re-announce presence if RTDB disconnected us while app was backgrounded (e.g. WhatsApp)
+        if (!this.participants[this.uid] && this.selfJoinedAt > 0) {
+          set(myPartRef, { muted: this.muted, joinedAt: this.selfJoinedAt }).catch(() => {});
+        }
+      },
+      () => {}
+    );
+  }
+
+  private async recoverAfterForeground(): Promise<void> {
+    if (!this.joined || this.recovering) return;
+    this.recovering = true;
+    try {
+      this.applyAudioSessionForVoice(this.noMic);
+      this.ensureAudioContextUnlocked();
+
+      // Verify local mic tracks didn't end while mobile OS suspended the tab for WhatsApp
+      if (!this.noMic && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+        const tracks = this.localStream?.getAudioTracks() ?? [];
+        const micDead = tracks.length === 0 || tracks.some((t) => t.readyState === 'ended');
+        if (micDead) {
+          for (const t of tracks) {
+            try {
+              t.stop();
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            const newStream = await this.acquireMicStream();
+            if (newStream && this.joined) {
+              for (const t of newStream.getAudioTracks()) {
+                t.enabled = !this.muted;
+              }
+              this.localStream = newStream;
+              this.setupLocalAnalyser(newStream);
+              const newTrack = newStream.getAudioTracks()[0];
+              if (newTrack) {
+                await Promise.all(
+                  Array.from(this.peers.values()).map(async (record) => {
+                    const sender = record.pc
+                      .getSenders()
+                      .find((s) => !s.track || s.track.kind === 'audio');
+                    if (sender) {
+                      await sender.replaceTrack(newTrack).catch(() => {});
+                    }
+                  })
+                );
+              }
+            }
+          } catch {
+            // Keep existing session alive even if mic reacquire fails momentarily
+          }
+        }
+      }
+
+      if (!this.joined) return;
+
+      const otherIds = Object.keys(this.participants).filter((id) => id !== this.uid);
+      const missingPresence = !this.participants[this.uid];
+      const anyPeerUnhealthy = otherIds.some((peerUid) => {
+        const rec = this.peers.get(peerUid);
+        return !rec || !this.isPeerConnected(rec);
+      });
+
+      if (missingPresence || anyPeerUnhealthy) {
+        const freshJoinedAt = Math.max(Date.now(), this.selfJoinedAt + 1);
+        this.selfJoinedAt = freshJoinedAt;
+        const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
+        onDisconnect(myPartRef).remove().catch(() => {});
+        await withTimeout(
+          set(myPartRef, { muted: this.muted, joinedAt: freshJoinedAt }),
+          3500
+        ).catch(() => {});
+        await this.reconnectAll();
+      } else {
+        await this.resumeAudio();
+      }
+    } finally {
+      this.recovering = false;
+    }
+  }
+
   async join(): Promise<{ noMic: boolean }> {
     if (this.joined) return { noMic: this.noMic };
     this.onError(null);
@@ -211,6 +401,11 @@ export class VoiceMesh {
       this.onError(msg);
       throw new Error(msg);
     }
+
+    const myGen = ++this.joinGeneration;
+
+    // Unlock WebAudio synchronously inside user gesture before any await
+    this.ensureAudioContextUnlocked();
 
     const session = getNavigatorAudioSession();
     if (session) {
@@ -226,7 +421,7 @@ export class VoiceMesh {
 
     if (typeof navigator.mediaDevices?.getUserMedia === 'function') {
       try {
-        stream = await this.acquireMicStream(this.forceLoudspeaker);
+        stream = await this.acquireMicStream();
       } catch {
         noMic = true;
       }
@@ -234,45 +429,100 @@ export class VoiceMesh {
       noMic = true;
     }
 
+    // Abort cleanly if leave() was called while awaiting mic permission
+    if (myGen !== this.joinGeneration) {
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+      }
+      return { noMic };
+    }
+
     this.applyAudioSessionForVoice(noMic);
 
     this.localStream = stream;
     this.noMic = noMic;
     this.muted = noMic;
-    this.joined = true;
 
     if (noMic) {
       this.onError('Mod dengar sahaja (tiada mikrofon)');
     }
 
-    // Clone local stream for speaking analyser so outgoing WebRTC track is untouched
     if (stream) {
       this.setupLocalAnalyser(stream);
     }
 
-    // Clear stale signals and attach signal listener BEFORE announcing ourselves
+    const myJoinedAt = Date.now();
+    this.selfJoinedAt = myJoinedAt;
+    this.retryCounts.clear();
+    this.earlyRemoteIce.clear();
+
     const myInboxRef = ref(this.db, `rooms/${this.code}/voice/signals/${this.uid}`);
-    await remove(myInboxRef).catch(() => {});
+    await withTimeout(remove(myInboxRef), 1800).catch(() => {});
+
+    if (myGen !== this.joinGeneration) {
+      await this.leave();
+      return { noMic };
+    }
 
     this.signalChain = Promise.resolve();
-    this.unsubSignals = onChildAdded(myInboxRef, (snap) => {
-      const val = snap.val() as SignalMessage | null;
-      remove(snap.ref).catch(() => {});
-      if (val && val.from && val.from !== this.uid) {
-        this.signalChain = this.signalChain
-          .then(() => this.handleSignal(val))
-          .catch(() => {});
-      }
-    });
+    this.unsubSignals = onChildAdded(
+      myInboxRef,
+      (snap) => {
+        const val = snap.val() as SignalMessage | null;
+        remove(snap.ref).catch(() => {});
+        if (val && val.from && val.from !== this.uid) {
+          this.signalChain = this.signalChain
+            .then(() => this.handleSignal(val))
+            .catch(() => {});
+        }
+      },
+      () => {}
+    );
+
+    // Mark joined only once signal listener is live, then announce in participants
+    this.joined = true;
+    this.attachLifecycleListeners();
+    this.attachConnectedWatcher();
 
     const myPartRef = ref(this.db, `rooms/${this.code}/voice/participants/${this.uid}`);
-    await onDisconnect(myPartRef).remove().catch(() => {});
-    await set(myPartRef, { muted: this.muted, joinedAt: Date.now() });
+    onDisconnect(myPartRef).remove().catch(() => {});
+    try {
+      await withTimeout(
+        set(myPartRef, { muted: this.muted, joinedAt: myJoinedAt }),
+        4500,
+        'Gagal menyertai saluran suara bilik'
+      );
+    } catch (err) {
+      await this.leave();
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menulis status suara ke pelayan';
+      this.onError(msg);
+      throw err;
+    }
 
-    this.speakingInterval = window.setInterval(() => this.sampleSpeaking(), 150);
+    if (myGen !== this.joinGeneration) {
+      await this.leave();
+      return { noMic };
+    }
+
+    this.speakingInterval = window.setInterval(() => this.sampleSpeaking(), 200);
+    this.watchdogInterval = window.setInterval(() => this.checkPeerHealth(), 2500);
     this.syncParticipants(this.participants);
 
     return { noMic };
+  }
+
+  private isPeerConnected(record: PeerRecord): boolean {
+    const cs = record.pc.connectionState;
+    const ics = record.pc.iceConnectionState;
+    return cs === 'connected' || ics === 'connected' || ics === 'completed';
+  }
+
+  private isPeerFailed(record: PeerRecord): boolean {
+    if (record.timedOut) return true;
+    const cs = record.pc.connectionState;
+    const ics = record.pc.iceConnectionState;
+    return cs === 'failed' || ics === 'failed';
   }
 
   syncParticipants(nextParticipants: Record<string, VoiceParticipant>): void {
@@ -284,15 +534,28 @@ export class VoiceMesh {
 
     const activeIds = new Set(Object.keys(nextParticipants).filter((id) => id !== this.uid));
 
-    // Close departed peers OR peers whose joinedAt changed (rejoined/refreshed)
+    // Close departed peers OR peers whose joinedAt genuinely changed after adoption
     for (const [peerUid, record] of this.peers.entries()) {
       const info = nextParticipants[peerUid];
-      if (!activeIds.has(peerUid) || info?.joinedAt !== record.peerJoinedAt) {
+      if (!activeIds.has(peerUid)) {
+        this.retryCounts.delete(peerUid);
+        this.earlyRemoteIce.delete(peerUid);
         this.closePeer(peerUid);
+        continue;
+      }
+      if (info?.joinedAt !== undefined) {
+        if (record.peerJoinedAt === undefined) {
+          // Signal arrived slightly before participants listener -> adopt joinedAt cleanly
+          record.peerJoinedAt = info.joinedAt;
+        } else if (record.peerJoinedAt !== info.joinedAt) {
+          this.retryCounts.delete(peerUid);
+          this.earlyRemoteIce.delete(peerUid);
+          this.closePeer(peerUid);
+        }
       }
     }
 
-    // Connect to new peers (smaller uid creates offer immediately; larger uid sets 4s fallback)
+    // Connect to new peers (smaller uid initiates immediately; larger uid waits 3.5s fallback)
     for (const peerUid of activeIds) {
       if (!this.peers.has(peerUid)) {
         const peerJoinedAt = nextParticipants[peerUid]?.joinedAt;
@@ -303,15 +566,86 @@ export class VoiceMesh {
           record.fallbackOfferTimer = window.setTimeout(() => {
             if (!this.joined || !this.participants[peerUid]) return;
             const cur = this.peers.get(peerUid);
-            if (cur && !cur.remoteDescSet && !cur.makingOffer) {
+            if (cur === record && !cur.remoteDescSet && !cur.makingOffer) {
               this.createOfferForPeer(peerUid, peerJoinedAt).catch(() => {});
             }
-          }, 4000);
+          }, 3500);
         }
       }
     }
 
     this.emitDiagnostics();
+  }
+
+  private checkPeerHealth(): void {
+    if (!this.joined) return;
+    const now = Date.now();
+    let changed = false;
+
+    for (const [peerUid, record] of this.peers.entries()) {
+      if (!this.participants[peerUid]) continue;
+
+      if (this.isPeerConnected(record)) {
+        if (this.retryCounts.has(peerUid)) {
+          this.retryCounts.delete(peerUid);
+        }
+        if (record.timedOut) {
+          record.timedOut = false;
+          changed = true;
+        }
+        continue;
+      }
+
+      if (record.timedOut || record.makingOffer) continue;
+
+      const elapsed = now - record.lastAttemptAt;
+      const isInitiator = this.uid < peerUid;
+      const needsRetry = isInitiator
+        ? (!record.remoteDescSet && elapsed >= 4500) || elapsed >= 8000
+        : (!record.remoteDescSet && elapsed >= 4000) || elapsed >= 9500;
+
+      if (!needsRetry) continue;
+
+      const attempts = this.retryCounts.get(peerUid) ?? 0;
+      if (attempts >= 4) {
+        record.timedOut = true;
+        changed = true;
+        continue;
+      }
+
+      this.retryCounts.set(peerUid, attempts + 1);
+      const latestJoinedAt = this.participants[peerUid]?.joinedAt ?? record.peerJoinedAt;
+      this.createOfferForPeer(peerUid, latestJoinedAt).catch(() => {});
+    }
+
+    if (changed) {
+      this.emitDiagnostics();
+    }
+  }
+
+  async reconnectAll(): Promise<void> {
+    if (!this.joined) return;
+    this.retryCounts.clear();
+    this.earlyRemoteIce.clear();
+    this.ensureAudioContextUnlocked();
+    this.applyAudioSessionForVoice(this.noMic);
+
+    for (const [peerUid, record] of [...this.peers.entries()]) {
+      record.timedOut = false;
+      if (!this.isPeerConnected(record)) {
+        this.closePeer(peerUid);
+      }
+    }
+
+    for (const [peerUid, info] of Object.entries(this.participants)) {
+      if (peerUid === this.uid) continue;
+      if (!this.peers.has(peerUid)) {
+        this.createOfferForPeer(peerUid, info?.joinedAt).catch(() => {});
+      }
+    }
+
+    this.emitDiagnostics();
+    await this.resumeAudio();
   }
 
   private emitDiagnostics(): void {
@@ -322,11 +656,9 @@ export class VoiceMesh {
     for (const peerUid of otherIds) {
       const rec = this.peers.get(peerUid);
       if (!rec) continue;
-      const cs = rec.pc.connectionState;
-      const ics = rec.pc.iceConnectionState;
-      if (cs === 'connected' || ics === 'connected' || ics === 'completed') {
+      if (this.isPeerConnected(rec)) {
         connectedPeers += 1;
-      } else if (cs === 'failed' || ics === 'failed') {
+      } else if (this.isPeerFailed(rec)) {
         hasFailedPeer = true;
       }
     }
@@ -338,18 +670,29 @@ export class VoiceMesh {
     });
   }
 
-  private createPeerConnection(peerUid: string, peerJoinedAt: number | undefined): PeerRecord {
+  private createPeerConnection(
+    peerUid: string,
+    peerJoinedAt: number | undefined,
+    connId: string = makeConnId()
+  ): PeerRecord {
     const pc = new RTCPeerConnection({
       iceServers: getIceServers(),
-      iceCandidatePoolSize: 4,
+      iceCandidatePoolSize: 6,
     });
 
     const record: PeerRecord = {
+      connId,
       pc,
       peerJoinedAt,
       remoteDescSet: false,
+      localDescSignalSent: false,
       makingOffer: false,
+      offerSentAt: 0,
+      lastAttemptAt: Date.now(),
+      timedOut: false,
       iceQueue: [],
+      outgoingIceQueue: [],
+      remoteStream: new MediaStream(),
       mediaEl: null,
       reconnectTimer: null,
       fallbackOfferTimer: null,
@@ -365,54 +708,109 @@ export class VoiceMesh {
     }
 
     pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        this.sendSignal(peerUid, {
-          from: this.uid,
-          type: 'ice',
-          payload: JSON.stringify(event.candidate.toJSON()),
-        }).catch(() => {});
+      if (!event.candidate || this.peers.get(peerUid) !== record) return;
+      const candInit = event.candidate.toJSON();
+      if (!record.localDescSignalSent) {
+        record.outgoingIceQueue.push(candInit);
+        return;
       }
+      this.sendSignal(peerUid, {
+        from: this.uid,
+        fromJoinedAt: this.selfJoinedAt || undefined,
+        toJoinedAt: record.peerJoinedAt,
+        connId: record.connId,
+        type: 'ice',
+        payload: JSON.stringify(candInit),
+      }).catch(() => {});
     };
 
     pc.ontrack = (event) => {
-      const stream = event.streams[0] ?? new MediaStream([event.track]);
+      if (this.peers.get(peerUid) !== record) return;
+      const incomingTrack = event.track;
+      if (incomingTrack) {
+        const existingTracks = record.remoteStream.getTracks();
+        if (!existingTracks.some((t) => t.id === incomingTrack.id)) {
+          record.remoteStream.addTrack(incomingTrack);
+        }
+        incomingTrack.onunmute = () => {
+          this.emitDiagnostics();
+          if (record.mediaEl && record.mediaEl.paused) {
+            record.mediaEl.play().catch(() => {});
+          }
+        };
+      }
+      const stream = event.streams[0] ?? record.remoteStream;
       this.attachRemoteAudio(record, stream);
+      this.emitDiagnostics();
     };
 
     const handleStateChange = () => {
+      if (this.peers.get(peerUid) !== record) return;
+      if (this.isPeerConnected(record)) {
+        record.timedOut = false;
+        this.retryCounts.delete(peerUid);
+      }
       this.emitDiagnostics();
+
       if (
         (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') &&
         this.joined &&
         this.uid < peerUid
       ) {
+        const attempts = this.retryCounts.get(peerUid) ?? 0;
+        if (attempts >= 4) {
+          record.timedOut = true;
+          this.emitDiagnostics();
+          return;
+        }
         if (record.reconnectTimer !== null) {
           window.clearTimeout(record.reconnectTimer);
         }
         record.reconnectTimer = window.setTimeout(() => {
           if (!this.joined || !this.participants[peerUid]) return;
+          this.retryCounts.set(peerUid, attempts + 1);
           const latestJoinedAt = this.participants[peerUid]?.joinedAt;
           this.closePeer(peerUid);
           this.createOfferForPeer(peerUid, latestJoinedAt).catch(() => {});
-        }, 2000);
+        }, 1800);
       }
     };
 
     pc.onconnectionstatechange = handleStateChange;
     pc.oniceconnectionstatechange = handleStateChange;
+    pc.onsignalingstatechange = () => this.emitDiagnostics();
 
     this.peers.set(peerUid, record);
     return record;
   }
 
+  private async flushOutgoingIce(peerUid: string, record: PeerRecord): Promise<void> {
+    while (record.outgoingIceQueue.length > 0) {
+      if (!this.joined || this.peers.get(peerUid) !== record) return;
+      const cand = record.outgoingIceQueue.shift()!;
+      await this.sendSignal(peerUid, {
+        from: this.uid,
+        fromJoinedAt: this.selfJoinedAt || undefined,
+        toJoinedAt: record.peerJoinedAt,
+        connId: record.connId,
+        type: 'ice',
+        payload: JSON.stringify(cand),
+      }).catch(() => {});
+    }
+  }
+
   private attachRemoteAudio(record: PeerRecord, stream: MediaStream): void {
-    // IMPORTANT: Never attach createMediaStreamSource() to remote stream;
-    // use off-screen <video playsinline> without display:none so mobile OS prefers loudspeaker over earpiece.
+    // Never attach createMediaStreamSource() to remote stream;
+    // off-screen <video playsinline> routes to loudspeaker reliably across mobile browsers.
     if (!record.mediaEl) {
       const video = document.createElement('video');
       video.autoplay = true;
       video.muted = false;
-      video.volume = this.getTargetRemoteVolume(Date.now());
+      try {
+        video.volume = 1.0;
+      } catch {
+        // ignore read-only volume on iOS Safari
+      }
       video.playsInline = true;
       video.setAttribute('playsinline', 'true');
       video.setAttribute('webkit-playsinline', 'true');
@@ -428,7 +826,10 @@ export class VoiceMesh {
     }
 
     const mediaEl = record.mediaEl;
-    mediaEl.srcObject = stream;
+    if (mediaEl.srcObject !== stream) {
+      mediaEl.srcObject = stream;
+    }
+
     mediaEl.play().catch(() => {
       this.onNeedsTapChange(true);
       this.attachAutoUnlockListener();
@@ -442,7 +843,7 @@ export class VoiceMesh {
         if (mediaEl.paused) {
           mediaEl.play().catch(() => {});
         }
-      }, 80);
+      }, 100);
     }
   }
 
@@ -468,24 +869,54 @@ export class VoiceMesh {
     this.closePeer(peerUid);
     const record = this.createPeerConnection(peerUid, peerJoinedAt);
     record.makingOffer = true;
+    record.lastAttemptAt = Date.now();
     try {
       const offer = await record.pc.createOffer();
       if (!this.joined || this.peers.get(peerUid) !== record) return;
       await record.pc.setLocalDescription(offer);
+      record.offerSentAt = Date.now();
       await this.sendSignal(peerUid, {
         from: this.uid,
+        fromJoinedAt: this.selfJoinedAt || undefined,
+        toJoinedAt: record.peerJoinedAt,
+        connId: record.connId,
         type: 'offer',
         payload: JSON.stringify(offer),
       });
+      record.localDescSignalSent = true;
+      await this.flushOutgoingIce(peerUid, record);
     } finally {
       record.makingOffer = false;
     }
   }
 
+  private queueEarlyIce(peerUid: string, msg: SignalMessage, candidate: RTCIceCandidateInit): void {
+    const now = Date.now();
+    const list = (this.earlyRemoteIce.get(peerUid) ?? []).filter(
+      (item) => now - item.ts < 15000
+    );
+    list.push({
+      connId: msg.connId,
+      candidate,
+      ts: now,
+    });
+    if (list.length > 32) {
+      list.splice(0, list.length - 32);
+    }
+    this.earlyRemoteIce.set(peerUid, list);
+  }
+
   private async handleSignal(msg: SignalMessage): Promise<void> {
     if (!this.joined) return;
+    if (msg.toJoinedAt !== undefined && this.selfJoinedAt > 0 && msg.toJoinedAt !== this.selfJoinedAt) {
+      return;
+    }
+    if (msg.ts !== undefined && this.selfJoinedAt > 0 && msg.ts < this.selfJoinedAt - 4000) {
+      return;
+    }
+
     const peerUid = msg.from;
-    const peerJoinedAt = this.participants[peerUid]?.joinedAt;
+    const effectiveJoinedAt = msg.fromJoinedAt ?? this.participants[peerUid]?.joinedAt;
 
     if (msg.type === 'offer') {
       const existing = this.peers.get(peerUid);
@@ -494,45 +925,88 @@ export class VoiceMesh {
         existing && (existing.makingOffer || existing.pc.signalingState !== 'stable')
       );
 
+      // Impolite peer yields if its own offer has been unanswered >= 2.5s (deadlock guard)
       if (offerCollision && !polite) {
-        // Impolite peer ignores colliding offer
-        return;
+        const elapsedSinceOffer = existing ? Date.now() - existing.offerSentAt : 0;
+        if (elapsedSinceOffer < 2500) {
+          return;
+        }
       }
 
       if (existing) {
         this.closePeer(peerUid);
       }
 
-      const record = this.createPeerConnection(peerUid, peerJoinedAt);
+      const record = this.createPeerConnection(
+        peerUid,
+        effectiveJoinedAt,
+        msg.connId ?? makeConnId()
+      );
+      record.lastAttemptAt = Date.now();
+
+      // Recover any ICE candidates that arrived just before the offer
+      const early = this.earlyRemoteIce.get(peerUid);
+      if (early && early.length > 0) {
+        const remaining: EarlyIceItem[] = [];
+        for (const item of early) {
+          if (!msg.connId || !item.connId || item.connId === msg.connId) {
+            record.iceQueue.push(item.candidate);
+          } else {
+            remaining.push(item);
+          }
+        }
+        if (remaining.length > 0) {
+          this.earlyRemoteIce.set(peerUid, remaining);
+        } else {
+          this.earlyRemoteIce.delete(peerUid);
+        }
+      }
+
       const desc = JSON.parse(msg.payload) as RTCSessionDescriptionInit;
       await record.pc.setRemoteDescription(new RTCSessionDescription(desc));
       record.remoteDescSet = true;
       await this.flushIceQueue(record);
 
       const answer = await record.pc.createAnswer();
+      if (!this.joined || this.peers.get(peerUid) !== record) return;
       await record.pc.setLocalDescription(answer);
       await this.sendSignal(peerUid, {
         from: this.uid,
+        fromJoinedAt: this.selfJoinedAt || undefined,
+        toJoinedAt: record.peerJoinedAt,
+        connId: record.connId,
         type: 'answer',
         payload: JSON.stringify(answer),
       });
+      record.localDescSignalSent = true;
+      await this.flushOutgoingIce(peerUid, record);
+      this.emitDiagnostics();
       return;
     }
 
     const record = this.peers.get(peerUid);
-    if (!record) return;
 
     if (msg.type === 'answer') {
+      if (!record) return;
+      if (msg.connId && record.connId && msg.connId !== record.connId) return;
       if (record.pc.signalingState !== 'have-local-offer') return;
       const desc = JSON.parse(msg.payload) as RTCSessionDescriptionInit;
       await record.pc.setRemoteDescription(new RTCSessionDescription(desc));
       record.remoteDescSet = true;
+      if (effectiveJoinedAt !== undefined && record.peerJoinedAt === undefined) {
+        record.peerJoinedAt = effectiveJoinedAt;
+      }
       await this.flushIceQueue(record);
+      this.emitDiagnostics();
       return;
     }
 
     if (msg.type === 'ice') {
       const candidate = JSON.parse(msg.payload) as RTCIceCandidateInit;
+      if (!record || (msg.connId && record.connId && msg.connId !== record.connId)) {
+        this.queueEarlyIce(peerUid, msg, candidate);
+        return;
+      }
       if (record.remoteDescSet) {
         await record.pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
       } else {
@@ -549,11 +1023,19 @@ export class VoiceMesh {
   }
 
   private async sendSignal(toUid: string, msg: SignalMessage): Promise<void> {
-    await push(ref(this.db, `rooms/${this.code}/voice/signals/${toUid}`), msg);
+    const clean: Record<string, string | number> = {
+      from: msg.from,
+      type: msg.type,
+      payload: msg.payload,
+      ts: msg.ts ?? Date.now(),
+    };
+    if (msg.fromJoinedAt !== undefined) clean.fromJoinedAt = msg.fromJoinedAt;
+    if (msg.toJoinedAt !== undefined) clean.toJoinedAt = msg.toJoinedAt;
+    if (msg.connId !== undefined) clean.connId = msg.connId;
+    await push(ref(this.db, `rooms/${this.code}/voice/signals/${toUid}`), clean);
   }
 
   private sampleSpeaking(): void {
-    const now = Date.now();
     const speaking = new Set<string>();
     const buf = new Uint8Array(128);
 
@@ -565,23 +1047,14 @@ export class VoiceMesh {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / buf.length);
-      const speechThreshold = this.forceLoudspeaker ? 0.042 : 0.03;
+      const speechThreshold = this.forceLoudspeaker ? 0.04 : 0.03;
       if (rms > speechThreshold) {
-        this.lastSelfSpeechTs = now;
         speaking.add(this.uid);
       }
     }
 
-    const targetVolume = this.getTargetRemoteVolume(now);
-
     // Native WebRTC receiver audioLevel avoids attaching Web Audio to remote streams
     for (const [peerUid, record] of this.peers.entries()) {
-      if (record.mediaEl) {
-        const diff = Math.abs(record.mediaEl.volume - targetVolume);
-        if (diff > 0.02) {
-          record.mediaEl.volume = targetVolume;
-        }
-      }
       if (this.participants[peerUid]?.muted) continue;
       for (const receiver of record.pc.getReceivers()) {
         if (receiver.track?.kind !== 'audio') continue;
@@ -618,103 +1091,31 @@ export class VoiceMesh {
 
     if (!this.noMic && typeof navigator.mediaDevices?.getUserMedia === 'function') {
       const existingTrack = this.localStream?.getAudioTracks()[0];
-      let updatedInPlace = false;
-
-      // Try applyConstraints in-place first so native AEC adaptive filter stays warm
       if (existingTrack && typeof existingTrack.applyConstraints === 'function') {
-        try {
-          await existingTrack.applyConstraints({
+        await existingTrack
+          .applyConstraints({
             echoCancellation: true,
             noiseSuppression: true,
-            autoGainControl: !next,
-          });
-          updatedInPlace = true;
-        } catch {
-          updatedInPlace = false;
-        }
+            autoGainControl: true,
+          })
+          .catch(() => {});
       }
-
-      if (!updatedInPlace) {
-        // Fallback: stop existing mic tracks BEFORE requesting updated constraints (WebKit bug #287872)
-        try {
-          this.localSource?.disconnect();
-        } catch {
-          // ignore
-        }
-        this.localSource = null;
-        this.localAnalyser = null;
-
-        if (this.localMonitorStream) {
-          for (const track of this.localMonitorStream.getTracks()) {
-            track.stop();
-          }
-          this.localMonitorStream = null;
-        }
-        if (this.localStream) {
-          for (const track of this.localStream.getTracks()) {
-            track.stop();
-          }
-          this.localStream = null;
-        }
-
-        const session = getNavigatorAudioSession();
-        if (session) {
-          try {
-            session.type = 'playback';
-            session.type = 'auto';
-          } catch {
-            // ignore
-          }
-        }
-
-        try {
-          const newStream = await this.acquireMicStream(next);
-          if (newStream) {
-            for (const track of newStream.getAudioTracks()) {
-              track.enabled = !this.muted;
-            }
-            this.applyAudioSessionForVoice(false);
-            this.localStream = newStream;
-            this.setupLocalAnalyser(newStream);
-
-            const newTrack = newStream.getAudioTracks()[0];
-            if (newTrack) {
-              await Promise.all(
-                Array.from(this.peers.values()).map(async (record) => {
-                  const sender = record.pc
-                    .getSenders()
-                    .find((s) => !s.track || s.track.kind === 'audio');
-                  if (sender) {
-                    await sender.replaceTrack(newTrack).catch(() => {});
-                  }
-                })
-              );
-            }
-          }
-        } catch {
-          this.onError('Gagal menukar mod pembesar suara mikrofon.');
-        }
-      }
-    } else {
-      this.applyAudioSessionForVoice(this.noMic);
     }
 
-    // Flush remote <video> media routes so OS re-evaluates output sink and applies anti-echo volume
-    const targetVolume = this.getTargetRemoteVolume(Date.now());
+    this.applyAudioSessionForVoice(this.noMic);
+
+    // Refresh remote <video> sink routing without interrupting playback
     for (const record of this.peers.values()) {
       const el = record.mediaEl;
-      if (!el || !el.srcObject) continue;
-      const stream = el.srcObject;
-      el.srcObject = null;
-      el.load();
-      el.volume = targetVolume;
-      el.srcObject = stream;
+      if (!el) continue;
       this.applyPreferredSpeakerSink(el);
-      try {
-        await el.play();
-      } catch {
-        this.onNeedsTapChange(true);
-        this.attachAutoUnlockListener();
+      if (el.paused) {
+        try {
+          await el.play();
+        } catch {
+          this.onNeedsTapChange(true);
+          this.attachAutoUnlockListener();
+        }
       }
     }
 
@@ -722,9 +1123,7 @@ export class VoiceMesh {
   }
 
   async resumeAudio(): Promise<void> {
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      await this.audioCtx.resume().catch(() => {});
-    }
+    this.ensureAudioContextUnlocked();
     this.applyAudioSessionForVoice(this.noMic);
     let anyFailed = false;
     for (const record of this.peers.values()) {
@@ -762,11 +1161,29 @@ export class VoiceMesh {
   }
 
   async leave(): Promise<void> {
+    this.joinGeneration += 1;
     this.joined = false;
     this.noMic = false;
+    this.recovering = false;
+    this.selfJoinedAt = 0;
+    this.retryCounts.clear();
+    this.earlyRemoteIce.clear();
+
+    if (this.detachLifecycleListeners) {
+      this.detachLifecycleListeners();
+      this.detachLifecycleListeners = null;
+    }
+    if (this.unsubConnected) {
+      this.unsubConnected();
+      this.unsubConnected = null;
+    }
     if (this.speakingInterval !== null) {
       window.clearInterval(this.speakingInterval);
       this.speakingInterval = null;
+    }
+    if (this.watchdogInterval !== null) {
+      window.clearInterval(this.watchdogInterval);
+      this.watchdogInterval = null;
     }
     if (this.unsubSignals) {
       this.unsubSignals();
@@ -841,6 +1258,7 @@ export interface VoiceChatState {
   hasFailedPeer: boolean;
   join: () => Promise<void>;
   leave: () => Promise<void>;
+  reconnect: () => Promise<void>;
   toggleMute: () => Promise<void>;
   toggleLoudspeaker: () => Promise<void>;
   resumeAudio: () => Promise<void>;
@@ -886,11 +1304,15 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     setForceLoudspeaker(mesh.getForceLoudspeaker());
 
     const partRef = ref(db, `rooms/${code}/voice/participants`);
-    const unsub = onValue(partRef, (snap) => {
-      const val = (snap.val() ?? {}) as Record<string, VoiceParticipant>;
-      setVoiceIds(new Set(Object.keys(val)));
-      mesh.syncParticipants(val);
-    });
+    const unsub = onValue(
+      partRef,
+      (snap) => {
+        const val = (snap.val() ?? {}) as Record<string, VoiceParticipant>;
+        setVoiceIds(new Set(Object.keys(val)));
+        mesh.syncParticipants(val);
+      },
+      () => {}
+    );
 
     return () => {
       unsub();
@@ -926,6 +1348,11 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     setMuted(false);
     setNoMic(false);
   }, []);
+
+  const reconnect = useCallback(async () => {
+    if (!meshRef.current || !joined) return;
+    await meshRef.current.reconnectAll();
+  }, [joined]);
 
   const toggleMute = useCallback(async () => {
     if (!meshRef.current || !joined || noMic) return;
@@ -972,6 +1399,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     hasFailedPeer: diag.hasFailedPeer,
     join,
     leave,
+    reconnect,
     toggleMute,
     toggleLoudspeaker,
     resumeAudio,

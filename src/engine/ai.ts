@@ -384,8 +384,16 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   const countUnknownHigherThan = (suit: Suit, rank: number): number =>
     unknownPoolBySuit[suit].filter((c) => c.rank > rank).length;
 
-  const oppHasKnownHigherThan = (oppId: string, suit: Suit, rank: number): boolean =>
-    (knownByOpp.get(oppId) ?? []).some((c) => c.suit === suit && c.rank > rank);
+  const oppHasKnownHigherThan = (oppId: string, suit: Suit, rank: number): boolean => {
+    if ((knownByOpp.get(oppId) ?? []).some((c) => c.suit === suit && c.rank > rank)) {
+      return true;
+    }
+    const minInferred = state.inferredMinRank?.[oppId]?.[suit];
+    return typeof minInferred === 'number' && minInferred > rank && !isPlayerVoidIn(state, oppId, suit);
+  };
+
+  const getOppMaxOffSuitRank = (oppId: string): number =>
+    state.inferredMaxOffSuitRank?.[oppId] ?? 14;
 
   const avgOppHand =
     activeOpponents.length > 0
@@ -394,6 +402,42 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   const isLateGame = player.hand.length <= 5 || avgOppHand <= 4;
   const upcomingIds = state.expectedTurnPlayerIds.slice(state.tableCards.length + 1);
   const botHasKnownVoid = ALL_SUITS.some((s) => groups[s].length === 0 && unseenBySuit[s].length > 0);
+  const immediateNextGlobalId = state.expectedTurnPlayerIds[1] ?? activeOpponents[0]?.id;
+
+  // Mixed-strategy pro selector: blends top candidates within a small score band
+  const selectWithDeception = (scored: Array<{ card: Card; score: number }>): Card => {
+    scored.sort((a, b) => b.score - a.score);
+    const bestScore = scored[0].score;
+    const band = scored.filter((item) => bestScore - item.score <= 9);
+    if (band.length <= 1) return scored[0].card;
+    const weights = band.map((item) => Math.exp((item.score - bestScore) / 4));
+    const total = weights.reduce((s, w) => s + w, 0);
+    let r = Math.random() * total;
+    for (let i = 0; i < band.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return band[i].card;
+    }
+    return band[0].card;
+  };
+
+  // Next-round lead outlook if bot wins lead after playing `card`
+  const nextRoundControlBonus = (playedCard: Card): number => {
+    const remaining = player.hand.filter((c) => c.id !== playedCard.id);
+    if (remaining.length === 0) return 450; // Guaranteed Selamat!
+    let bonus = 0;
+    if (remaining.length === 1) bonus += 130;
+    else if (remaining.length === 2) bonus += 45;
+
+    if (immediateNextGlobalId) {
+      const hasSafeSuitLeft = remaining.some(
+        (c) => estimateVoidProb(immediateNextGlobalId, c.suit) < 0.45
+      );
+      if (!hasSafeSuitLeft) {
+        bonus -= 75; // Winning lead traps bot with only suits next player cuts!
+      }
+    }
+    return bonus;
+  };
 
   // Leading in Round 1 or Round 2+
   if (state.leadSuit === null) {
@@ -401,8 +445,7 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
     const immediateNextId = turnOpps[0];
     const isOneVsOne = activeOpponents.length === 1;
 
-    let bestCard = validCards[0];
-    let bestScore = -Infinity;
+    const scoredLeads: Array<{ card: Card; score: number }> = [];
 
     for (const card of validCards) {
       const suit = card.suit;
@@ -433,7 +476,8 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
           // If an earlier opponent overtook us and this later player cuts -> target gets buried!
           const earlierOvertakeProb = 1 - probLeadStillMine;
           const prevOppLen = oppMap.get(turnOpps[i - 1])?.hand.length ?? 4;
-          const threatMult = prevOppLen <= 3 ? 1.5 : 1.0;
+          const maxOff = getOppMaxOffSuitRank(turnOpps[i - 1]);
+          const threatMult = prevOppLen <= 3 || maxOff <= 8 ? 1.6 : 1.0;
           probTrapSuccess += earlierOvertakeProb * voidP * threatMult;
         }
 
@@ -450,21 +494,24 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
         probLeadStillMine *= followP * (1 - overtakeGivenFollow);
       }
 
-      // Apply expected risk/reward weights
-      const pickupCost = 110 + turnOpps.length * 22;
+      const pickupCost = 115 + turnOpps.length * 24;
       score -= probCutOntoBot * pickupCost;
-      score += probTrapSuccess * 75;
+      score += probTrapSuccess * 80;
+      score += probLeadStillMine * nextRoundControlBonus(card) * 0.35;
 
-      // Penalize feeding clean rounds to 1-2 card opponents
+      // Ambush bonus: forcing a rival to win the round when bot holds a void suit to KABIN!! next
+      if (botHasKnownVoid && probLeadStillMine < 0.35 && probCutOntoBot < 0.15) {
+        score += 35;
+      }
+
+      // Penalize feeding clean rounds to 1-2 card opponents or inferred all-low hands
       for (const opp of activeOpponents) {
-        if (opp.hand.length <= 2) {
-          if (opp.hand.length === 1 && estimateVoidProb(opp.id, suit) < 0.5) {
-            // Very dangerous: opponent might play their last card and win Selamat!
-            const immediateVoidFollow =
-              opp.id !== immediateNextId && voidAfterImmediate;
-            if (!immediateVoidFollow) {
-              score -= opp.hand.length === 1 ? 260 : 85;
-            }
+        const isEscapeDanger = opp.hand.length <= 2 || (opp.hand.length <= 4 && getOppMaxOffSuitRank(opp.id) <= 8);
+        if (isEscapeDanger && estimateVoidProb(opp.id, suit) < 0.5) {
+          const immediateVoidFollow =
+            opp.id !== immediateNextId && voidAfterImmediate;
+          if (!immediateVoidFollow) {
+            score -= opp.hand.length === 1 ? 260 : opp.hand.length === 2 ? 95 : 40;
           }
         }
       }
@@ -477,17 +524,17 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
           score -= 220;
         } else if (
           uHigherTotal === 0 &&
-          !(knownByOpp.get(opp.id) ?? []).some((c) => c.suit === suit && c.rank > card.rank)
+          !oppHasKnownHigherThan(opp.id, suit, card.rank)
         ) {
           // Bot holds absolute boss: wins lead cleanly without giving opponent control of next lead
           if (suitCards.length >= 2) {
-            score += opp.hand.length <= 3 ? 95 : 55;
+            score += opp.hand.length <= 3 ? 110 : 65;
           } else if (player.hand.length === 1) {
-            score += 300;
+            score += 320;
           }
         } else if (oppHasKnownHigherThan(opp.id, suit, card.rank) && botHasKnownVoid) {
           // Force opponent to take lead with high card when bot holds a void suit!
-          score += 65;
+          score += 75;
         }
       }
 
@@ -498,21 +545,16 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
       if (suitCards.length === 1 && !isLateGame && uHigherTotal === 0) {
         score -= 18;
       }
-      // Early/mid safe shedding of medium-high cards, late-game prefer lower cards when uncertain
-      const totalCutRisk = probCutOntoBot;
-      if (totalCutRisk > 0.18 || isLateGame) {
+      if (probCutOntoBot > 0.18 || isLateGame) {
         score += (15 - card.rank) * 2.4;
       } else {
         score += card.rank * 1.4;
       }
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestCard = card;
-      }
+      scoredLeads.push({ card, score });
     }
 
-    return bestCard;
+    return selectWithDeception(scoredLeads);
   }
 
   // Cutting ("KABIN!!")
@@ -520,25 +562,19 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   if (!hasLeadSuit) {
     const highestPlay = getHighestLeadPlay(state.tableCards, state.leadSuit);
     const victimId = highestPlay?.playerId;
-    return [...validCards].sort((a, b) => {
-      // Creating a new singleton void while preserving a strong multi-card exit suit is gold
-      const aCreatesVoid = groups[a.suit].length === 1 ? 1 : 0;
-      const bCreatesVoid = groups[b.suit].length === 1 ? 1 : 0;
-      if (bCreatesVoid !== aCreatesVoid) return bCreatesVoid - aCreatesVoid;
-
-      // Avoid dumping a suit that victim is ALREADY void in if they have few cards (giving them extra cut power)
-      if (victimId) {
-        const aVictimVoid = isPlayerVoidIn(state, victimId, a.suit) ? 1 : 0;
-        const bVictimVoid = isPlayerVoidIn(state, victimId, b.suit) ? 1 : 0;
-        if (aVictimVoid !== bVictimVoid && (oppMap.get(victimId)?.hand.length ?? 6) <= 4) {
-          return aVictimVoid - bVictimVoid;
-        }
+    const scoredCuts = validCards.map((card) => {
+      let score = card.rank * 3;
+      if (groups[card.suit].length === 1) {
+        score += 40; // Creating a new singleton void is premium
       }
-
-      const rankDiff = b.rank - a.rank;
-      if (rankDiff !== 0) return rankDiff;
-      return groups[a.suit].length - groups[b.suit].length;
-    })[0];
+      if (victimId && isPlayerVoidIn(state, victimId, card.suit) && (oppMap.get(victimId)?.hand.length ?? 6) <= 4) {
+        score -= 35; // Avoid feeding a low-card victim a suit they are already void in
+      }
+      score -= groups[card.suit].length * 2;
+      if (player.hand.length === 1) score += 400;
+      return { card, score };
+    });
+    return selectWithDeception(scoredCuts);
   }
 
   // Following Lead Suit
@@ -549,7 +585,6 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   const cardsBelowMax = sortedAsc.filter((c) => c.rank < currentMaxRank);
   const cardsAboveMax = sortedAsc.filter((c) => c.rank > currentMaxRank);
 
-  // Probability that at least one upcoming player is void in leadSuit -> cut hazard!
   let probAllUpcomingFollow = 1.0;
   for (const upId of upcomingIds) {
     probAllUpcomingFollow *= 1 - estimateVoidProb(upId, leadSuit);
@@ -559,8 +594,6 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   // Last seat in the round -> 0% cut hazard!
   if (upcomingIds.length === 0) {
     const leaderOpp = highestOnTable ? oppMap.get(highestOnTable.playerId) : undefined;
-    // If a 1-2 card opponent currently holds the winning lead card and would lead next,
-    // steal the lead with our highest winner when safe!
     if (
       leaderOpp &&
       leaderOpp.hand.length <= 2 &&
@@ -570,15 +603,18 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
       return cardsAboveMax[cardsAboveMax.length - 1];
     }
     if (cardsBelowMax.length > 0) {
+      // Check if bot holds guaranteed exit by stealing lead now
+      const topWin = cardsAboveMax[cardsAboveMax.length - 1];
+      if (topWin && nextRoundControlBonus(topWin) >= 130 && upcomingVoidProb === 0) {
+        return topWin;
+      }
       return cardsBelowMax[cardsBelowMax.length - 1];
     }
     return sortedAsc[sortedAsc.length - 1];
   }
 
-  // Upcoming cut hazard exists: duck below currentMaxRank whenever possible
+  // Upcoming cut hazard or ducking options
   if (cardsBelowMax.length > 0) {
-    // When cut danger is high or an opponent is low on cards, shed highest card safely below max;
-    // when safe and late-game with multiple options, keep a lower duck card available.
     if (upcomingVoidProb >= 0.2 || !isLateGame) {
       return cardsBelowMax[cardsBelowMax.length - 1];
     }
@@ -592,11 +628,9 @@ function pickExtremeHardcoreCard(state: GameState, playerId: string, validCards:
   });
 
   if (upcomingVoidProb >= 0.2 || anyUpcomingCanOvertake) {
-    // Play smallest winning card so another player might overtake it or to minimize wasted power
     return cardsAboveMax[0] ?? sortedAsc[0];
   }
 
-  // Low cut hazard & bot holds boss card -> shed highest boss cleanly
   const topCard = cardsAboveMax[cardsAboveMax.length - 1];
   const anyUnseenHigherThanTop =
     topCard && unseenBySuit[leadSuit].some((r) => r > topCard.rank);
@@ -644,34 +678,260 @@ export function chooseAiCard(
   return pickHardOrHigherCard(state, playerId, validCards, difficulty);
 }
 
+export function chooseAiThinkDelay(
+  state: GameState,
+  playerId: string,
+  isFast = false
+): number {
+  if (isFast) return 200;
+  const valid = getValidCards(state, playerId);
+  if (valid.length <= 1) {
+    return 460 + Math.floor(Math.random() * 160);
+  }
+  const difficulty: BotDifficulty = state.botDifficulty ?? 'medium';
+  const isPro = difficulty === 'hardcore' || difficulty === 'extreme_hardcore';
+  const isCutting = Boolean(state.leadSuit && valid[0].suit !== state.leadSuit);
+  const player = state.players.find((p) => p.id === playerId);
+  const isLateOrComplex =
+    isPro && (valid.length >= 3 || isCutting || state.leadSuit === null || (player?.hand.length ?? 9) <= 4);
+
+  if (isLateOrComplex) {
+    return 980 + Math.floor(Math.random() * 400);
+  }
+  return 680 + Math.floor(Math.random() * 240);
+}
+
 export function chooseAiTransferResponse(
   state: GameState,
   pending: PendingTransfer
 ): boolean {
   const difficulty: BotDifficulty = state.botDifficulty ?? 'medium';
+  const bot = state.players.find((p) => p.id === pending.targetId);
+  const activePlayers = state.players.filter((p) => p.status === 'active');
 
-  // If someone asks to take all of the bot's cards, check cut-risk for Extreme Hardcore;
-  // otherwise accept to become Selamat immediately.
+  // If someone asks to take all of the bot's cards -> accept to clear hand!
   if (pending.mode === 'take' && pending.fromPlayerId === pending.targetId) {
-    if (difficulty === 'extreme_hardcore' && state.leadSuit) {
-      const highestLead = getHighestLeadPlay(state.tableCards, state.leadSuit);
-      if (highestLead?.playerId === pending.targetId) {
-        const upcomingIds = state.expectedTurnPlayerIds.slice(state.tableCards.length + 1);
-        if (upcomingIds.some((id) => isPlayerVoidIn(state, id, state.leadSuit!))) {
-          // Bot is at cut risk on table -> only reject if taking pickup later could hurt, wait:
-          // actually if bot gives 0 cards and stays active, it gets cut either way, better with 0 cards than keeping cards!
-          return true;
-        }
+    return true;
+  }
+
+  // Handling incoming 'offer' from another player
+  if (!bot || activePlayers.length <= 2) {
+    return false;
+  }
+
+  // Easy bots occasionally make a naive mistake on small offers
+  if (difficulty === 'easy') {
+    return pending.cardCount <= 2 && Math.random() < 0.25;
+  }
+
+  const maxOtherRivalHand = Math.max(
+    0,
+    ...activePlayers
+      .filter((p) => p.id !== bot.id && p.id !== pending.initiatorId)
+      .map((p) => p.hand.length)
+  );
+
+  // 1. Cut-Trap Counter-Play (Hardcore / Extreme Hardcore):
+  // If offerer holds the highest lead card on the table right now AND someone after can KABIN!! them,
+  // accept so offerer stays at 0 cards (giverAtCutRisk) and eats the entire pile!
+  if (
+    (difficulty === 'hardcore' || difficulty === 'extreme_hardcore') &&
+    state.leadSuit &&
+    pending.cardCount <= 2
+  ) {
+    const highestLead = getHighestLeadPlay(state.tableCards, state.leadSuit);
+    if (highestLead?.playerId === pending.initiatorId) {
+      const botActsStill =
+        state.expectedTurnPlayerIds.slice(state.tableCards.length).includes(bot.id) &&
+        !bot.hand.some((c) => c.suit === state.leadSuit);
+      const upcomingAfterBot = state.expectedTurnPlayerIds.slice(state.tableCards.length);
+      const someoneCanCut =
+        botActsStill ||
+        upcomingAfterBot.some(
+          (id) => id !== pending.initiatorId && isPlayerVoidIn(state, id, state.leadSuit!)
+        );
+      if (someoneCanCut) {
+        return true;
       }
     }
-    return true;
   }
 
-  // Easy bots occasionally make a naive mistake and accept a small offer
-  if (difficulty === 'easy' && pending.cardCount <= 3 && Math.random() < 0.2) {
-    return true;
+  // 2. Calculated Tactical Absorption: evaluate card count, known held cards, and rival buffer
+  const maxAcceptCount =
+    difficulty === 'extreme_hardcore' && activePlayers.length >= 4 && bot.hand.length <= 2
+      ? 3
+      : 2;
+
+  if (pending.cardCount > maxAcceptCount) {
+    return false;
   }
 
-  // Otherwise bot smartly declines taking extra cards.
+  if (bot.hand.length + pending.cardCount > 5) {
+    return false;
+  }
+
+  // Must have at least one other active rival sitting with noticeably more cards
+  if (maxOtherRivalHand < bot.hand.length + pending.cardCount + 2) {
+    return false;
+  }
+
+  const knownInitiatorCards = (state.knownHeldCards?.[pending.initiatorId] ?? [])
+    .map(parseCardId)
+    .filter((c): c is Card => c !== null);
+  const inferredMax = state.inferredMaxOffSuitRank?.[pending.initiatorId] ?? 14;
+  const hasKnownHighBombs = knownInitiatorCards.some((c) => c.rank >= 12);
+
+  if (hasKnownHighBombs && (bot.hand.length > 2 || pending.cardCount > 1)) {
+    return false;
+  }
+
+  if (difficulty === 'extreme_hardcore') {
+    const botSuits = new Set(bot.hand.map((c) => c.suit));
+    const sharesKnownSuits =
+      knownInitiatorCards.length === 0 ||
+      knownInitiatorCards.some((c) => botSuits.has(c.suit));
+    const lowRiskProfile = inferredMax <= 9 || knownInitiatorCards.every((c) => c.rank <= 9);
+
+    if (pending.cardCount === 1 && (maxOtherRivalHand >= 6 || lowRiskProfile)) {
+      return true;
+    }
+    if (pending.cardCount === 2 && sharesKnownSuits && lowRiskProfile && bot.hand.length <= 2) {
+      return true;
+    }
+    return false;
+  }
+
+  if (difficulty === 'hardcore' || difficulty === 'very_hard') {
+    return pending.cardCount === 1 && bot.hand.length <= 2 && maxOtherRivalHand >= 6 && inferredMax <= 10;
+  }
+
+  if (difficulty === 'medium') {
+    return pending.cardCount === 1 && bot.hand.length <= 2 && maxOtherRivalHand >= 7 && Math.random() < 0.3;
+  }
+
   return false;
+}
+
+export function chooseAiTransferProposal(
+  state: GameState,
+  botId: string
+): { targetId: string; mode: 'take' | 'offer' } | null {
+  if (state.phase !== 'playing' || state.pendingTransfer) return null;
+  const difficulty: BotDifficulty = state.botDifficulty ?? 'medium';
+  if (difficulty !== 'hardcore' && difficulty !== 'extreme_hardcore') return null;
+
+  if (state.roundNumber < 3) return null;
+  if ((state.aiTransferProposedBy ?? []).includes(botId)) return null;
+  if (state.roundNumber - (state.lastAiTransferRound ?? -10) < 5) return null;
+
+  const bot = state.players.find((p) => p.id === botId);
+  if (!bot || bot.status !== 'active' || bot.hand.length === 0) return null;
+
+  const activeOpponents = state.players.filter((p) => p.id !== botId && p.status === 'active');
+  if (activeOpponents.length < 2) return null; // Never propose in 1v1
+
+  // 1. Pro Sabotage (Extreme Hardcore): if an opponent currently holds highest Lead card on table
+  // with 1 card left AND bot acting right now is void in leadSuit (about to KABIN!!),
+  // take their 1 card so they stay active at 0 cards (giverAtCutRisk) and immediately get buried!
+  if (difficulty === 'extreme_hardcore' && state.leadSuit) {
+    const botHasLead = bot.hand.some((c) => c.suit === state.leadSuit);
+    const highestLead = getHighestLeadPlay(state.tableCards, state.leadSuit);
+    if (!botHasLead && highestLead && highestLead.playerId !== botId) {
+      const victim = activeOpponents.find(
+        (o) => o.id === highestLead.playerId && o.hand.length === 1
+      );
+      if (victim) {
+        return { targetId: victim.id, mode: 'take' };
+      }
+    }
+  }
+
+  // 2. Strategic Offer: when buried with many high cards or 1-card psychological probe
+  const highCardsCount = bot.hand.filter((c) => c.rank >= 12).length;
+  const maxOppCards = Math.max(...activeOpponents.map((o) => o.hand.length));
+  const shouldProbeOffer =
+    (bot.hand.length >= 8 && highCardsCount >= 3) ||
+    (bot.hand.length === 1 && maxOppCards >= 6);
+
+  if (!shouldProbeOffer || Math.random() > 0.3) return null;
+
+  const rankedTargets = [...activeOpponents].sort((a, b) => {
+    const humanDiff = Number(b.isHuman) - Number(a.isHuman);
+    if (humanDiff !== 0) return humanDiff;
+    return a.hand.length - b.hand.length;
+  });
+
+  return { targetId: rankedTargets[0].id, mode: 'offer' };
+}
+
+export function chooseSmartBotEmoji(params: {
+  event: 'cut' | 'safe' | 'human_emoji';
+  players: readonly GameState['players'][number][];
+  roundNumber: number;
+  actorId?: string;
+  pickupPlayerId?: string;
+  pickupCount?: number;
+  safeOrder?: number | null;
+  lastBotEmojiAt: number;
+  botEmojiCount: number;
+  now?: number;
+  rng?: () => number;
+}): { botId: string; botName: string; emoji: string } | null {
+  const now = params.now ?? Date.now();
+  const rng = params.rng ?? Math.random;
+
+  if (params.botEmojiCount >= 4) return null;
+  if (now - params.lastBotEmojiAt < 20000) return null;
+
+  if (params.event === 'cut') {
+    const count = params.pickupCount ?? 0;
+    const victim = params.players.find((p) => p.id === params.pickupPlayerId);
+    const cutter = params.players.find((p) => p.id === params.actorId);
+    const finishLineDenied = Boolean(victim && victim.hand.length === 0);
+
+    // Stay focused on routine 2-4 card cuts!
+    if (count < 5 && !finishLineDenied) return null;
+    if (rng() > 0.45) return null;
+
+    if (victim && !victim.isHuman && (rng() < 0.6 || !cutter || cutter.isHuman)) {
+      const pool = finishLineDenied ? ['😱', '💀'] : ['😭', '💀', '😱'];
+      return {
+        botId: victim.id,
+        botName: victim.name,
+        emoji: pool[Math.floor(rng() * pool.length)],
+      };
+    }
+    if (cutter && !cutter.isHuman) {
+      const pool = ['🔥', '😎', '😂'];
+      return {
+        botId: cutter.id,
+        botName: cutter.name,
+        emoji: pool[Math.floor(rng() * pool.length)],
+      };
+    }
+    return null;
+  }
+
+  if (params.event === 'safe') {
+    const winner = params.players.find((p) => p.id === params.actorId);
+    if (!winner || winner.isHuman) return null;
+    if ((params.safeOrder ?? 99) !== 1 || params.roundNumber < 6) return null;
+    if (rng() > 0.3) return null;
+    return {
+      botId: winner.id,
+      botName: winner.name,
+      emoji: rng() < 0.5 ? '🫡' : '🎉',
+    };
+  }
+
+  // Human sent an emoji -> occasionally one active bot replies
+  const activeBots = params.players.filter((p) => !p.isHuman && p.status === 'active');
+  if (activeBots.length === 0 || rng() > 0.25) return null;
+  const responder = activeBots[Math.floor(rng() * activeBots.length)];
+  const pool = ['🔥', '👀', '😎', '🫡'];
+  return {
+    botId: responder.id,
+    botName: responder.name,
+    emoji: pool[Math.floor(rng() * pool.length)],
+  };
 }

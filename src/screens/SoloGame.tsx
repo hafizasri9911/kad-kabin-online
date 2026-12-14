@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EmojiBurst } from '../components/EmojiReactions';
 import { GameTable } from '../components/GameTable';
-import { sound } from '../utils/sound';
+import { chooseAiThinkDelay, chooseSmartBotEmoji } from '../engine/ai';
 import {
   cancelCardTransfer,
   createInitialGameState,
@@ -13,6 +13,8 @@ import {
 import type { GameState, Player, RoundResolution, TransferMode } from '../engine/types';
 import { useSettings } from '../game/settings';
 import { useGameDriver } from '../game/useGameDriver';
+import { computeUpdatedScoreboard, type RoomScoreboard } from '../online/roomApi';
+import { sound } from '../utils/sound';
 
 interface SoloGameProps {
   playerName: string;
@@ -36,7 +38,13 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
   const [fastBotSpeed, setFastBotSpeed] = useState(false);
   const [dealPaused, setDealPaused] = useState(true);
   const [emojiBursts, setEmojiBursts] = useState<EmojiBurst[]>([]);
+  const [scoreboard, setScoreboard] = useState<RoomScoreboard | null>(null);
   const lastReactLogIdRef = useRef<string | null>(null);
+  const lastBotEmojiAtRef = useRef<number>(0);
+  const botEmojiCountRef = useRef<number>(0);
+  const recordedGameIdRef = useRef<string | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const pushEmojiBurst = useCallback((uid: string, name: string, emoji: string) => {
     const id = `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -50,37 +58,84 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
   const handleSendEmoji = useCallback(
     (emoji: string) => {
       pushEmojiBurst(HUMAN_ID, playerName.trim() || 'Anda', emoji);
+      const cur = stateRef.current;
+      if (!cur) return;
+      const pick = chooseSmartBotEmoji({
+        event: 'human_emoji',
+        players: cur.players,
+        roundNumber: cur.roundNumber,
+        lastBotEmojiAt: lastBotEmojiAtRef.current,
+        botEmojiCount: botEmojiCountRef.current,
+      });
+      if (!pick) return;
+      lastBotEmojiAtRef.current = Date.now();
+      botEmojiCountRef.current += 1;
+      window.setTimeout(() => {
+        pushEmojiBurst(pick.botId, pick.botName, pick.emoji);
+      }, 900);
     },
     [pushEmojiBurst, playerName]
   );
 
-  // Bot playful emoji reactions on KABIN!! cuts
+  // Update live on-the-spot session scoreboard whenever a game finishes
   useEffect(() => {
-    if (!state || state.phase !== 'round_resolving' || state.resolution?.type !== 'cut') return;
-    const res = state.resolution;
-    const lastId = state.logs[state.logs.length - 1]?.id ?? null;
-    if (!lastId || lastId === lastReactLogIdRef.current) return;
-    lastReactLogIdRef.current = lastId;
+    if (!state || state.phase !== 'game_over') return;
+    if (recordedGameIdRef.current === state.gameId) return;
+    recordedGameIdRef.current = state.gameId;
+    setScoreboard((prev) => computeUpdatedScoreboard(prev, state));
+  }, [state]);
 
-    const cutter = state.players.find((p) => p.id === res.cutterId);
-    const victim = state.players.find((p) => p.id === res.pickupPlayerId);
-    const reactor =
-      victim && !victim.isHuman && Math.random() < 0.6
-        ? { player: victim, emoji: Math.random() < 0.5 ? '😭' : '💀' }
-        : cutter && !cutter.isHuman && Math.random() < 0.55
-          ? { player: cutter, emoji: Math.random() < 0.5 ? '🔥' : '😂' }
-          : null;
+  // Context-aware bot emoji reactions (big cuts / #1 safe only, with 20s cooldown & game cap)
+  useEffect(() => {
+    if (!state) return;
+    const lastLog = state.logs[state.logs.length - 1];
+    if (!lastLog || lastLog.id === lastReactLogIdRef.current) return;
 
-    if (!reactor) return;
+    let pick: { botId: string; botName: string; emoji: string } | null = null;
+
+    if (state.phase === 'round_resolving' && state.resolution?.type === 'cut') {
+      lastReactLogIdRef.current = lastLog.id;
+      pick = chooseSmartBotEmoji({
+        event: 'cut',
+        players: state.players,
+        roundNumber: state.roundNumber,
+        actorId: state.resolution.cutterId,
+        pickupPlayerId: state.resolution.pickupPlayerId,
+        pickupCount: state.resolution.pickupCount,
+        lastBotEmojiAt: lastBotEmojiAtRef.current,
+        botEmojiCount: botEmojiCountRef.current,
+      });
+    } else if (lastLog.type === 'safe') {
+      const winner = state.players.find((p) => !p.isHuman && p.status === 'safe' && p.safeOrder === 1);
+      if (winner) {
+        lastReactLogIdRef.current = lastLog.id;
+        pick = chooseSmartBotEmoji({
+          event: 'safe',
+          players: state.players,
+          roundNumber: state.roundNumber,
+          actorId: winner.id,
+          safeOrder: winner.safeOrder,
+          lastBotEmojiAt: lastBotEmojiAtRef.current,
+          botEmojiCount: botEmojiCountRef.current,
+        });
+      }
+    }
+
+    if (!pick) return;
+    lastBotEmojiAtRef.current = Date.now();
+    botEmojiCountRef.current += 1;
+    const selected = pick;
     const t = window.setTimeout(() => {
-      pushEmojiBurst(reactor.player.id, reactor.player.name, reactor.emoji);
-    }, 250);
+      pushEmojiBurst(selected.botId, selected.botName, selected.emoji);
+    }, 350);
     return () => window.clearTimeout(t);
   }, [state, pushEmojiBurst]);
 
   // Pause driver for 1500ms at the start of each new game while DealAnimation runs
   useEffect(() => {
     if (!state) return;
+    botEmojiCountRef.current = 0;
+    lastBotEmojiAtRef.current = 0;
     setDealPaused(true);
     const timer = window.setTimeout(() => setDealPaused(false), 1500);
     return () => window.clearTimeout(timer);
@@ -92,7 +147,9 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
   const getAutoDelay = useCallback(
     (player: Player): number | null => {
       if (player.isHuman) return null;
-      return isFast ? 220 : 650 + Math.floor(Math.random() * 250);
+      const cur = stateRef.current;
+      if (!cur) return isFast ? 200 : 750;
+      return chooseAiThinkDelay(cur, player.id, isFast);
     },
     [isFast]
   );
@@ -182,6 +239,7 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
       canRestart
       fastBotSpeed={fastBotSpeed}
       emojiBursts={emojiBursts}
+      scoreboard={scoreboard}
       onSendEmoji={handleSendEmoji}
       onPlayCard={handlePlayCard}
       onRequestTransfer={handleRequestTransfer}

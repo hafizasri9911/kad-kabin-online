@@ -1,6 +1,12 @@
 import { useEffect, type Dispatch, type SetStateAction } from 'react';
-import { chooseAiCard, chooseAiTransferResponse } from '../engine/ai';
-import { cancelCardTransfer, playCard, resolveRound, respondCardTransfer } from '../engine/rules';
+import { chooseAiCard, chooseAiTransferProposal, chooseAiTransferResponse } from '../engine/ai';
+import {
+  cancelCardTransfer,
+  playCard,
+  requestCardTransfer,
+  resolveRound,
+  respondCardTransfer,
+} from '../engine/rules';
 import type { GameState, Player, RoundResolution } from '../engine/types';
 
 export interface UseGameDriverOptions {
@@ -33,6 +39,16 @@ export function useGameDriver(
         if (!prev || prev.phase !== 'playing' || prev.pendingTransfer) return prev;
         const turnPlayer = prev.players[prev.currentTurnIndex];
         if (!turnPlayer || turnPlayer.id !== activePlayer.id) return prev;
+        if (!turnPlayer.isHuman) {
+          const proposal = chooseAiTransferProposal(prev, turnPlayer.id);
+          if (proposal) {
+            try {
+              return requestCardTransfer(prev, turnPlayer.id, proposal.targetId, proposal.mode);
+            } catch {
+              // Fall back to regular card play
+            }
+          }
+        }
         const chosen = chooseAiCard(prev, turnPlayer.id);
         return playCard(prev, turnPlayer.id, chosen.id);
       });

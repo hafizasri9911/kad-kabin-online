@@ -82,8 +82,8 @@ export function MainMenu({
           <h1 className="text-4xl font-black tracking-tight text-white drop-shadow-sm">
             KABIN
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-emerald-100/80 max-w-xs">
-            Permainan kad klasik Malaysia — elak daripada menjadi pemain terakhir memegang kad!
+          <p className="mt-1 text-xs sm:text-sm text-emerald-100/80">
+            Solo &amp; Multiplayer Dalam Talian
           </p>
         </div>
 
@@ -230,9 +230,8 @@ export function MainMenu({
         </div>
       </motion.div>
 
-      <div className="text-center text-[11px] text-emerald-200/50 space-y-0.5">
-        <p>Versi &ldquo;Kabin!!&rdquo; • Boleh pasang ke skrin utama (PWA)</p>
-        <p>Pusingan 1 dimulakan oleh pemegang Sakk Spade (A♠) — boleh terus Kabin!! jika tiada Spade!</p>
+      <div className="text-center text-[11px] text-emerald-200/50">
+        <p>3–8 Pemain • Sokongan PWA</p>
       </div>
     </div>
   );

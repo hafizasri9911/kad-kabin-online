@@ -44,6 +44,7 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
   let statusShort = '1';
   let statusClasses = 'bg-amber-950/80 border-amber-400/40 text-amber-200';
   let dotClasses = 'bg-amber-400';
+  let canClickReconnect = false;
 
   if (voice.connectedPeers > 0) {
     statusFull = `Live (${voice.connectedPeers + 1})`;
@@ -51,15 +52,17 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
     statusClasses = 'bg-emerald-900/90 border-emerald-300/45 text-emerald-100';
     dotClasses = 'bg-emerald-400';
   } else if (voice.otherVoicePeers > 0 && voice.hasFailedPeer) {
-    statusFull = 'Gagal P2P (cuba WiFi)';
-    statusShort = '!';
-    statusClasses = 'bg-rose-950/90 border-rose-400/50 text-rose-200';
+    statusFull = 'Gagal P2P • Cuba Lagi';
+    statusShort = '↻';
+    statusClasses = 'bg-rose-950/90 hover:bg-rose-900 border-rose-400/50 text-rose-200 cursor-pointer';
     dotClasses = 'bg-rose-400';
+    canClickReconnect = true;
   } else if (voice.otherVoicePeers > 0) {
     statusFull = 'Menyambung...';
     statusShort = '...';
-    statusClasses = 'bg-amber-950/85 border-amber-400/45 text-amber-200 animate-pulse';
+    statusClasses = 'bg-amber-950/85 hover:bg-amber-900 border-amber-400/45 text-amber-200 animate-pulse cursor-pointer';
     dotClasses = 'bg-amber-400 animate-ping';
+    canClickReconnect = true;
   }
 
   return (
@@ -78,26 +81,50 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
         </button>
       )}
 
-      {/* Live Connection Status Pill */}
-      <span
-        title={statusFull}
-        aria-label={statusFull}
-        className={[
-          'rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap',
-          compact ? 'h-7 sm:h-8 px-1.5 sm:px-2' : 'h-8 px-2 gap-1.5',
-          statusClasses,
-        ].join(' ')}
-      >
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClasses}`} />
-        {compact ? (
-          <>
-            <span className="md:hidden">{statusShort}</span>
-            <span className="hidden md:inline">{statusFull}</span>
-          </>
-        ) : (
-          <span>{statusFull}</span>
-        )}
-      </span>
+      {/* Live Connection Status Pill (clickable to force reconnect when stalled/failed) */}
+      {canClickReconnect ? (
+        <button
+          type="button"
+          onClick={() => voice.reconnect().catch(() => {})}
+          title={`${statusFull} — Tekan untuk sambung semula`}
+          aria-label={`${statusFull} — Tekan untuk sambung semula`}
+          className={[
+            'rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition',
+            compact ? 'h-7 sm:h-8 px-1.5 sm:px-2' : 'h-8 px-2 gap-1.5',
+            statusClasses,
+          ].join(' ')}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClasses}`} />
+          {compact ? (
+            <>
+              <span className="md:hidden">{statusShort}</span>
+              <span className="hidden md:inline">{statusFull}</span>
+            </>
+          ) : (
+            <span>{statusFull}</span>
+          )}
+        </button>
+      ) : (
+        <span
+          title={statusFull}
+          aria-label={statusFull}
+          className={[
+            'rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap',
+            compact ? 'h-7 sm:h-8 px-1.5 sm:px-2' : 'h-8 px-2 gap-1.5',
+            statusClasses,
+          ].join(' ')}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClasses}`} />
+          {compact ? (
+            <>
+              <span className="md:hidden">{statusShort}</span>
+              <span className="hidden md:inline">{statusFull}</span>
+            </>
+          ) : (
+            <span>{statusFull}</span>
+          )}
+        </span>
+      )}
 
       {/* Loudspeaker Route Toggle */}
       <button

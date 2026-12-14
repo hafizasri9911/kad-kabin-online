@@ -14,6 +14,55 @@ import type {
   TurnDirection,
 } from './types';
 
+export const BOT_AVATAR_PALETTE: readonly string[] = [
+  '#f59e0b',
+  '#ec4899',
+  '#38bdf8',
+  '#a855f7',
+  '#fb7185',
+  '#2dd4bf',
+  '#f97316',
+];
+
+export const BOT_NAME_POOL: readonly string[] = [
+  'Amir',
+  'Siti',
+  'Faizal',
+  'Nurul',
+  'Haziq',
+  'Aina',
+  'Zul',
+  'Hakim',
+  'Nadia',
+  'Syafiq',
+  'Farah',
+  'Izzat',
+  'Danial',
+  'Sofea',
+  'Rizal',
+  'Balqis',
+  'Hafiz',
+  'Alya',
+  'Firdaus',
+  'Yasmin',
+  'Khairul',
+  'Hannah',
+  'Azlan',
+  'Mira',
+  'Irfan',
+  'Sarah',
+  'Naim',
+  'Dina',
+  'Arif',
+  'Liyana',
+  'Taufiq',
+  'Anis',
+  'Zikri',
+  'Nabila',
+  'Haris',
+  'Wani',
+];
+
 export const BOT_PROFILES: ReadonlyArray<{ name: string; avatarColor: string }> = [
   { name: 'Amir', avatarColor: '#f59e0b' },
   { name: 'Siti', avatarColor: '#ec4899' },
@@ -23,6 +72,31 @@ export const BOT_PROFILES: ReadonlyArray<{ name: string; avatarColor: string }> 
   { name: 'Aina', avatarColor: '#2dd4bf' },
   { name: 'Zul', avatarColor: '#f97316' },
 ];
+
+export function pickRandomBotProfiles(
+  count: number,
+  excludeNames: readonly string[] = [],
+  rng: () => number = Math.random
+): Array<{ name: string; avatarColor: string }> {
+  const excluded = new Set(
+    excludeNames.map((n) => n.trim().toLowerCase()).filter(Boolean)
+  );
+  const candidates = BOT_NAME_POOL.filter((name) => !excluded.has(name.toLowerCase()));
+  const pool = candidates.length >= count ? [...candidates] : [...BOT_NAME_POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const palette = [...BOT_AVATAR_PALETTE];
+  for (let i = palette.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [palette[i], palette[j]] = [palette[j], palette[i]];
+  }
+  return Array.from({ length: count }, (_, idx) => ({
+    name: pool[idx % pool.length],
+    avatarColor: palette[idx % palette.length],
+  }));
+}
 
 export const ACE_OF_SPADES_ID = 'spades-14';
 
@@ -103,6 +177,67 @@ function transferKnownHeldCards(
   delete copy[fromId];
   const merged = new Set([...(copy[toId] ?? []), ...moved]);
   copy[toId] = Array.from(merged);
+  return copy;
+}
+
+function recordInferredMinRank(
+  map: Record<string, Partial<Record<Suit, number>>>,
+  playerId: string,
+  suit: Suit,
+  minRank: number
+): Record<string, Partial<Record<Suit, number>>> {
+  const existing = map[playerId]?.[suit] ?? 0;
+  if (minRank <= existing) return map;
+  return {
+    ...map,
+    [playerId]: {
+      ...(map[playerId] ?? {}),
+      [suit]: minRank,
+    },
+  };
+}
+
+function clearInferredMinSuits(
+  map: Record<string, Partial<Record<Suit, number>>>,
+  playerId: string,
+  cards: readonly Card[]
+): Record<string, Partial<Record<Suit, number>>> {
+  const existing = map[playerId];
+  if (!existing) return map;
+  const gainedSuits = new Set(cards.map((c) => c.suit));
+  const nextSuitMap: Partial<Record<Suit, number>> = { ...existing };
+  let changed = false;
+  for (const s of gainedSuits) {
+    if (s in nextSuitMap) {
+      delete nextSuitMap[s];
+      changed = true;
+    }
+  }
+  if (!changed) return map;
+  const copy = { ...map };
+  if (Object.keys(nextSuitMap).length === 0) {
+    delete copy[playerId];
+  } else {
+    copy[playerId] = nextSuitMap;
+  }
+  return copy;
+}
+
+function recordInferredMaxOffSuit(
+  map: Record<string, number>,
+  playerId: string,
+  cutRank: number
+): Record<string, number> {
+  const prev = map[playerId] ?? 14;
+  const inferredMax = Math.min(prev, Math.max(cutRank + 1, 6));
+  if (inferredMax === prev && playerId in map) return map;
+  return { ...map, [playerId]: inferredMax };
+}
+
+function deletePlayerKey<T>(map: Record<string, T>, playerId: string): Record<string, T> {
+  if (!(playerId in map)) return map;
+  const copy = { ...map };
+  delete copy[playerId];
   return copy;
 }
 
@@ -190,6 +325,10 @@ export function createGameFromSeats(
     discardPile: [],
     knownVoidSuits: {},
     knownHeldCards: {},
+    inferredMinRank: {},
+    inferredMaxOffSuitRank: {},
+    aiTransferProposedBy: [],
+    lastAiTransferRound: -10,
     resolution: null,
     pendingTransfer: null,
     safeCounter: 0,
@@ -216,8 +355,9 @@ export function createInitialGameState(config: GameConfig): GameState {
     },
   ];
 
+  const botProfiles = pickRandomBotProfiles(totalPlayers - 1, [trimmedName]);
   for (let i = 1; i < totalPlayers; i++) {
-    const profile = BOT_PROFILES[i - 1];
+    const profile = botProfiles[i - 1];
     seats.push({
       id: `player-bot-${i}`,
       name: profile.name,
@@ -331,6 +471,31 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       : state.knownVoidSuits ?? {};
   const knownHeldCards = removeKnownHeldCard(state.knownHeldCards ?? {}, playerId, cardId);
 
+  let inferredMinRank = state.inferredMinRank ?? {};
+  let inferredMaxOffSuitRank = state.inferredMaxOffSuitRank ?? {};
+
+  if (!isFirstOfRound && !isCut && followedSuit) {
+    const highestBefore = getHighestLeadPlay(state.tableCards, leadSuit);
+    if (
+      highestBefore &&
+      chosenCard.rank > highestBefore.card.rank &&
+      updatedTable.length < state.expectedTurnPlayerIds.length
+    ) {
+      inferredMinRank = recordInferredMinRank(
+        inferredMinRank,
+        playerId,
+        leadSuit,
+        highestBefore.card.rank + 1
+      );
+    }
+  } else if (isCut && state.roundNumber >= 2) {
+    inferredMaxOffSuitRank = recordInferredMaxOffSuit(
+      inferredMaxOffSuitRank,
+      playerId,
+      chosenCard.rank
+    );
+  }
+
   if (isCut) {
     const highestLeadPlay = getHighestLeadPlay(updatedTable, leadSuit);
     if (!highestLeadPlay) {
@@ -354,6 +519,8 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       tableCards: updatedTable,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       phase: 'round_resolving',
       totalCuts: state.totalCuts + 1,
       resolution: {
@@ -406,6 +573,8 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
       tableCards: updatedTable,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       phase: 'round_resolving',
       resolution: {
         type: isRound1 ? 'round1_burn' : 'clean',
@@ -427,6 +596,8 @@ export function playCard(state: GameState, playerId: string, cardId: string): Ga
     tableCards: updatedTable,
     knownVoidSuits,
     knownHeldCards,
+    inferredMinRank,
+    inferredMaxOffSuitRank,
     currentTurnIndex: nextTurnIndex,
     logs: logs.slice(-80),
   };
@@ -445,6 +616,8 @@ export function resolveRound(state: GameState): GameState {
   let nextLeaderId: string;
   let knownVoidSuits = state.knownVoidSuits ?? {};
   let knownHeldCards = state.knownHeldCards ?? {};
+  let inferredMinRank = state.inferredMinRank ?? {};
+  let inferredMaxOffSuitRank = state.inferredMaxOffSuitRank ?? {};
 
   if (state.resolution.type === 'cut') {
     const pickupId = state.resolution.pickupPlayerId;
@@ -456,6 +629,8 @@ export function resolveRound(state: GameState): GameState {
     );
     knownVoidSuits = removeSuitsFromVoid(knownVoidSuits, pickupId, pickedCards);
     knownHeldCards = addKnownHeldCards(knownHeldCards, pickupId, pickedCards);
+    inferredMinRank = clearInferredMinSuits(inferredMinRank, pickupId, pickedCards);
+    inferredMaxOffSuitRank = deletePlayerKey(inferredMaxOffSuitRank, pickupId);
     nextLeaderId = pickupId;
   } else {
     discardPile = [...discardPile, ...state.tableCards.map((tp) => tp.card)];
@@ -512,6 +687,8 @@ export function resolveRound(state: GameState): GameState {
       discardPile,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       resolution: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -542,6 +719,8 @@ export function resolveRound(state: GameState): GameState {
     discardPile,
     knownVoidSuits,
     knownHeldCards,
+    inferredMinRank,
+    inferredMaxOffSuitRank,
     resolution: null,
     safeCounter,
     logs: logs.slice(-80),
@@ -595,9 +774,18 @@ export function requestCardTransfer(
       ? `${initiator.name} minta ambil semua ${fromPlayer.hand.length} kad ${target.name}.`
       : `${initiator.name} offer semua ${fromPlayer.hand.length} kad dia kepada ${target.name}.`;
 
+  const nextProposedBy = !initiator.isHuman
+    ? Array.from(new Set([...(state.aiTransferProposedBy ?? []), initiatorId]))
+    : state.aiTransferProposedBy ?? [];
+  const nextTransferRound = !initiator.isHuman
+    ? state.roundNumber
+    : state.lastAiTransferRound;
+
   return {
     ...state,
     pendingTransfer,
+    aiTransferProposedBy: nextProposedBy,
+    lastAiTransferRound: nextTransferRound,
     logs: [...state.logs, makeLog(state.roundNumber, 'transfer', logMsg)].slice(-80),
   };
 }
@@ -672,6 +860,10 @@ export function respondCardTransfer(
     giver.id,
     receiver.id
   );
+  let inferredMinRank = clearInferredMinSuits(state.inferredMinRank ?? {}, receiver.id, movedCards);
+  inferredMinRank = deletePlayerKey(inferredMinRank, giver.id);
+  let inferredMaxOffSuitRank = deletePlayerKey(state.inferredMaxOffSuitRank ?? {}, receiver.id);
+  inferredMaxOffSuitRank = deletePlayerKey(inferredMaxOffSuitRank, giver.id);
 
   const logs = [
     ...state.logs,
@@ -699,6 +891,8 @@ export function respondCardTransfer(
       players,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       pendingTransfer: null,
       logs: logs.slice(-80),
     };
@@ -746,6 +940,8 @@ export function respondCardTransfer(
       discardPile,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       resolution: null,
       pendingTransfer: null,
       safeCounter,
@@ -780,6 +976,8 @@ export function respondCardTransfer(
       expectedTurnPlayerIds: getTurnOrderIds(players, nextLeaderIndex, direction),
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -794,6 +992,8 @@ export function respondCardTransfer(
       players,
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -831,6 +1031,8 @@ export function respondCardTransfer(
       },
       knownVoidSuits,
       knownHeldCards,
+      inferredMinRank,
+      inferredMaxOffSuitRank,
       pendingTransfer: null,
       safeCounter,
       logs: logs.slice(-80),
@@ -847,6 +1049,8 @@ export function respondCardTransfer(
     currentTurnIndex: nextTurnIndex,
     knownVoidSuits,
     knownHeldCards,
+    inferredMinRank,
+    inferredMaxOffSuitRank,
     pendingTransfer: null,
     safeCounter,
     logs: logs.slice(-80),

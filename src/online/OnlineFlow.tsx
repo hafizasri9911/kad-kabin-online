@@ -282,9 +282,11 @@ function ActiveRoomView({
         speakingIds={voice.speakingIds}
         voiceIds={voice.voiceIds}
         emojiBursts={room.emojiBursts}
+        chatMessages={room.chatMessages}
         scoreboard={room.scoreboard}
         roomMembers={room.members}
         onSendEmoji={room.sendEmoji}
+        onSendChat={room.sendChat}
         exitLabel="Keluar Bilik"
         topBarExtra={<VoiceControls voice={voice} compact />}
         banner={
@@ -351,7 +353,9 @@ function ActiveRoomView({
       voice={voice}
       scoreboard={room.scoreboard}
       emojiBursts={room.emojiBursts}
+      chatMessages={room.chatMessages}
       onSendEmoji={room.sendEmoji}
+      onSendChat={room.sendChat}
       onChangeBots={room.updateBots}
       onChangeTurnDirection={room.updateTurnDirection}
       onChangeBotDifficulty={room.updateBotDifficulty}

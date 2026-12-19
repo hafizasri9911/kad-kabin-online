@@ -504,4 +504,87 @@ describe('VoiceMesh WebRTC Signaling & Recovery', () => {
     await meshA.leave();
     await meshB.leave();
   });
+
+  it('tuneOpusSdp enforces low-latency FEC/DTX mono parameters without duplicate keys', async () => {
+    const { tuneOpusSdp } = await import('../voiceChat');
+    const rawSdp = [
+      'v=0',
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+      'a=rtpmap:111 opus/48000/2',
+      'a=fmtp:111 minptime=20;useinbandfec=0;stereo=1',
+      '',
+    ].join('\r\n');
+
+    const tuned = tuneOpusSdp(rawSdp);
+    expect(tuned).toContain('minptime=10');
+    expect(tuned).toContain('useinbandfec=1');
+    expect(tuned).toContain('usedtx=1');
+    expect(tuned).toContain('maxaveragebitrate=28000');
+    expect(tuned).toContain('stereo=0');
+    expect(tuned).toContain('sprop-stereo=0');
+    expect(tuned.match(/useinbandfec=/g)).toHaveLength(1);
+  });
+
+  it('switches output sink and speakerphone mic input when toggling setForceLoudspeaker', async () => {
+    const sinkCalls: string[] = [];
+    const inputDevices = [
+      { kind: 'audioinput', deviceId: 'mic-default', label: 'Built-in Handset Mic' },
+      { kind: 'audioinput', deviceId: 'mic-speaker', label: 'Speakerphone Mic' },
+      { kind: 'audiooutput', deviceId: 'out-earpiece', label: 'Earpiece Receiver' },
+      { kind: 'audiooutput', deviceId: 'out-speaker', label: 'Loudspeaker' },
+    ];
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Linux; Android 14)',
+      mediaDevices: {
+        getUserMedia: (c: MediaStreamConstraints) => getUserMediaImpl(c),
+        enumerateDevices: async () => inputDevices,
+      },
+    });
+    const origCreate = document.createElement;
+    vi.stubGlobal('document', {
+      ...document,
+      createElement: (tag: string) => {
+        const el = origCreate(tag) as unknown as Record<string, unknown>;
+        if (tag === 'video') {
+          el.setSinkId = vi.fn(async (id: string) => {
+            sinkCalls.push(id);
+          });
+          el.pause = vi.fn();
+        }
+        return el;
+      },
+    });
+
+    const { VoiceMesh } = await import('../voiceChat');
+    const meshA = new VoiceMesh({} as never, 'ROOM5', 'uid-a', {
+      onSpeakingChange: () => {},
+      onNeedsTapChange: () => {},
+      onDiagnosticsChange: () => {},
+      onError: () => {},
+    });
+    const meshB = new VoiceMesh({} as never, 'ROOM5', 'uid-b', {
+      onSpeakingChange: () => {},
+      onNeedsTapChange: () => {},
+      onDiagnosticsChange: () => {},
+      onError: () => {},
+    });
+
+    await meshA.join();
+    await meshB.join();
+    const participants = getAtPath('rooms/ROOM5/voice/participants') as Record<string, { joinedAt: number }>;
+    meshA.syncParticipants(participants);
+    meshB.syncParticipants(participants);
+    await new Promise((r) => setTimeout(r, 30));
+
+    await meshA.setForceLoudspeaker(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sinkCalls).toContain('out-earpiece');
+
+    await meshA.setForceLoudspeaker(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sinkCalls).toContain('out-speaker');
+
+    await meshA.leave();
+    await meshB.leave();
+  });
 });

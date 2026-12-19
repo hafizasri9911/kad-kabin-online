@@ -94,6 +94,114 @@ export interface VoiceDiagnostics {
   connectedPeers: number;
   otherVoicePeers: number;
   hasFailedPeer: boolean;
+  avgRttMs: number | null;
+}
+
+const OPUS_TUNING_PARAMS: ReadonlyArray<[string, string]> = [
+  ['minptime', '10'],
+  ['useinbandfec', '1'],
+  ['usedtx', '1'],
+  ['maxaveragebitrate', '28000'],
+  ['stereo', '0'],
+  ['sprop-stereo', '0'],
+];
+
+/**
+ * Tunes Opus SDP fmtp parameters for low-latency voice and packet-loss resilience on mobile 4G/5G.
+ */
+export function tuneOpusSdp(sdp: string): string {
+  if (!sdp) return sdp;
+  const lines = sdp.split(/\r?\n/);
+  const lineEnding = sdp.includes('\r\n') ? '\r\n' : '\n';
+
+  let opusPt: string | null = null;
+  for (const line of lines) {
+    const m = /^a=rtpmap:(\d+)\s+opus\/48000/i.exec(line);
+    if (m) {
+      opusPt = m[1];
+      break;
+    }
+  }
+  if (!opusPt) return sdp;
+
+  const fmtpPrefix = `a=fmtp:${opusPt} `;
+  let fmtpIndex = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith(fmtpPrefix)) {
+      fmtpIndex = i;
+      break;
+    }
+  }
+
+  if (fmtpIndex !== -1) {
+    const existingRaw = lines[fmtpIndex].slice(fmtpPrefix.length).trim();
+    const kv = new Map<string, string>();
+    for (const token of existingRaw.split(';')) {
+      const part = token.trim();
+      if (!part) continue;
+      const eq = part.indexOf('=');
+      if (eq === -1) {
+        kv.set(part.toLowerCase(), '');
+      } else {
+        kv.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
+      }
+    }
+    for (const [k, v] of OPUS_TUNING_PARAMS) {
+      kv.set(k, v);
+    }
+    const merged = Array.from(kv.entries())
+      .map(([k, v]) => (v === '' ? k : `${k}=${v}`))
+      .join(';');
+    lines[fmtpIndex] = `${fmtpPrefix}${merged}`;
+  } else {
+    const rtpmapIndex = lines.findIndex((l) => l.startsWith(`a=rtpmap:${opusPt} `));
+    if (rtpmapIndex !== -1) {
+      const params = OPUS_TUNING_PARAMS.map(([k, v]) => `${k}=${v}`).join(';');
+      lines.splice(rtpmapIndex + 1, 0, `${fmtpPrefix}${params}`);
+    }
+  }
+
+  return lines.join(lineEnding);
+}
+
+function configureLowLatencySender(pc: RTCPeerConnection): void {
+  const senders = pc.getSenders?.() ?? [];
+  for (const sender of senders) {
+    if (sender.track?.kind !== 'audio') continue;
+    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+      continue;
+    }
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = 32000;
+      (params.encodings[0] as RTCRtpEncodingParameters & { networkPriority?: string }).networkPriority =
+        'high';
+      sender.setParameters(params).catch(() => {});
+    } catch {
+      // Ignore unsupported RTP sender parameters
+    }
+  }
+}
+
+function configureLowLatencyReceiver(receiver: RTCRtpReceiver | null | undefined): void {
+  if (!receiver) return;
+  try {
+    const rx = receiver as RTCRtpReceiver & {
+      playoutDelayHint?: number;
+      jitterBufferTarget?: number;
+    };
+    if ('playoutDelayHint' in rx) {
+      rx.playoutDelayHint = 0.06;
+    }
+    if ('jitterBufferTarget' in rx) {
+      rx.jitterBufferTarget = 60;
+    }
+  } catch {
+    // Ignore unsupported receiver latency hints
+  }
 }
 
 export class VoiceMesh {
@@ -120,6 +228,9 @@ export class VoiceMesh {
   private joinGeneration = 0;
   private recovering = false;
   private lastResumeAttemptAt = 0;
+  private lastStatsSampleAt = 0;
+  private avgRttMs: number | null = null;
+  private selfSpeakingFromStats = false;
 
   private signalChain: Promise<void> = Promise.resolve();
   private unsubSignals: (() => void) | null = null;
@@ -166,7 +277,7 @@ export class VoiceMesh {
     if (!AudioCtx) return null;
     try {
       if (!this.audioCtx || this.audioCtx.state === 'closed') {
-        this.audioCtx = new AudioCtx();
+        this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
       }
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
@@ -178,6 +289,11 @@ export class VoiceMesh {
   }
 
   private setupLocalAnalyser(stream: MediaStream): void {
+    // Skip tapping local mic through Web Audio on mobile devices so CoreAudio/AAudio
+    // keeps 100% exclusive native hardware voice pipeline (avoids delay & earpiece fallback).
+    if (isMobileDevice()) {
+      return;
+    }
     try {
       this.localSource?.disconnect();
     } catch {
@@ -217,19 +333,44 @@ export class VoiceMesh {
     }
   }
 
-  private async acquireMicStream(): Promise<MediaStream | null> {
+  private async findPreferredInputDevice(preferSpeakerMic: boolean): Promise<string | null> {
+    if (!navigator.mediaDevices?.enumerateDevices) return null;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter((d) => d.kind === 'audioinput' && d.deviceId);
+      if (inputs.length <= 1) return null;
+      if (preferSpeakerMic) {
+        const speakerMic = inputs.find(
+          (d) =>
+            /speaker|hands-free|loud|camcorder/i.test(d.label) &&
+            !/earpiece|handset/i.test(d.label)
+        );
+        return speakerMic?.deviceId ?? null;
+      }
+      const normalMic = inputs.find((d) =>
+        /earpiece|handset|default|built-in|mic/i.test(d.label) &&
+        !/speaker|hands-free|loud/i.test(d.label)
+      );
+      return normalMic?.deviceId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async acquireMicStream(preferSpeakerMic = this.forceLoudspeaker): Promise<MediaStream | null> {
     if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
       return null;
     }
+    const preferredInputId = await this.findPreferredInputDevice(preferSpeakerMic);
+    const baseAudio: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      ...(preferredInputId ? { deviceId: { ideal: preferredInputId } } : {}),
+    };
     try {
       return await withTimeout(
-        navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        }),
+        navigator.mediaDevices.getUserMedia({ audio: baseAudio }),
         20000,
         'Permintaan mikrofon tamat tempoh'
       );
@@ -237,6 +378,26 @@ export class VoiceMesh {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'TimeoutError') {
         throw err;
+      }
+      if (preferredInputId) {
+        try {
+          return await withTimeout(
+            navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            }),
+            15000,
+            'Permintaan mikrofon tamat tempoh'
+          );
+        } catch (err2) {
+          const name2 = err2 instanceof Error ? err2.name : '';
+          if (name2 === 'NotAllowedError' || name2 === 'PermissionDeniedError' || name2 === 'TimeoutError') {
+            throw err2;
+          }
+        }
       }
       // Fallback to unconstrained audio when hardware/browser rejects echo/AGC options
       return await withTimeout(
@@ -247,22 +408,28 @@ export class VoiceMesh {
     }
   }
 
-  private applyPreferredSpeakerSink(el: HTMLMediaElement): void {
+  private applyPreferredOutputSink(el: HTMLMediaElement, forceLoudspeaker = this.forceLoudspeaker): void {
     if (!('setSinkId' in el) || !navigator.mediaDevices?.enumerateDevices) return;
     navigator.mediaDevices
       .enumerateDevices()
       .then((devices) => {
         const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.deviceId);
-        const speaker = outputs.find(
-          (d) =>
-            /speaker|loud|pembesar|hands-free/i.test(d.label) &&
-            !/earpiece|receiver/i.test(d.label)
-        );
-        if (speaker) {
+        if (outputs.length === 0) return;
+        const target = forceLoudspeaker
+          ? outputs.find(
+              (d) =>
+                /speaker|loud|pembesar|hands-free/i.test(d.label) &&
+                !/earpiece|receiver/i.test(d.label)
+            )
+          : outputs.find((d) =>
+              /earpiece|receiver|headset|bluetooth|default/i.test(d.label)
+            ) ?? outputs.find((d) => d.deviceId === 'default');
+        const sinkId = target?.deviceId ?? (!forceLoudspeaker ? 'default' : null);
+        if (sinkId) {
           (
             el as HTMLMediaElement & { setSinkId: (id: string) => Promise<void> }
           )
-            .setSinkId(speaker.deviceId)
+            .setSinkId(sinkId)
             .catch(() => {});
         }
       })
@@ -407,21 +574,15 @@ export class VoiceMesh {
     // Unlock WebAudio synchronously inside user gesture before any await
     this.ensureAudioContextUnlocked();
 
-    const session = getNavigatorAudioSession();
-    if (session) {
-      try {
-        session.type = 'auto';
-      } catch {
-        // ignore
-      }
-    }
+    // Initialize play-and-record BEFORE getUserMedia so mobile OS configures speaker-compatible audio session
+    this.applyAudioSessionForVoice(false);
 
     let stream: MediaStream | null = null;
     let noMic = false;
 
     if (typeof navigator.mediaDevices?.getUserMedia === 'function') {
       try {
-        stream = await this.acquireMicStream();
+        stream = await this.acquireMicStream(this.forceLoudspeaker);
       } catch {
         noMic = true;
       }
@@ -667,7 +828,59 @@ export class VoiceMesh {
       connectedPeers,
       otherVoicePeers: otherIds.length,
       hasFailedPeer,
+      avgRttMs: connectedPeers > 0 ? this.avgRttMs : null,
     });
+  }
+
+  private async sampleRtcStats(): Promise<void> {
+    if (!this.joined || this.peers.size === 0) {
+      if (this.avgRttMs !== null) {
+        this.avgRttMs = null;
+        this.emitDiagnostics();
+      }
+      this.selfSpeakingFromStats = false;
+      return;
+    }
+
+    const rtts: number[] = [];
+    let selfSpeaking = false;
+
+    await Promise.all(
+      Array.from(this.peers.values()).map(async (record) => {
+        if (!this.isPeerConnected(record)) return;
+        if (typeof record.pc.getStats !== 'function') return;
+        try {
+          const stats = await record.pc.getStats();
+          stats.forEach((report) => {
+            if (
+              report.type === 'candidate-pair' &&
+              (report.state === 'succeeded' || report.nominated) &&
+              typeof report.currentRoundTripTime === 'number'
+            ) {
+              rtts.push(report.currentRoundTripTime * 1000);
+            }
+            if (
+              report.type === 'media-source' &&
+              report.kind === 'audio' &&
+              typeof report.audioLevel === 'number' &&
+              report.audioLevel > 0.02
+            ) {
+              selfSpeaking = true;
+            }
+          });
+        } catch {
+          // Ignore transient stats errors
+        }
+      })
+    );
+
+    this.selfSpeakingFromStats = !this.muted && selfSpeaking;
+    const nextRtt =
+      rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
+    if (nextRtt !== this.avgRttMs) {
+      this.avgRttMs = nextRtt;
+      this.emitDiagnostics();
+    }
   }
 
   private createPeerConnection(
@@ -702,6 +915,7 @@ export class VoiceMesh {
       for (const track of this.localStream.getTracks()) {
         pc.addTrack(track, this.localStream);
       }
+      configureLowLatencySender(pc);
     } else {
       // Listen-only peer still needs an audio recvonly transceiver so SDP negotiates incoming audio
       pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -726,6 +940,7 @@ export class VoiceMesh {
 
     pc.ontrack = (event) => {
       if (this.peers.get(peerUid) !== record) return;
+      configureLowLatencyReceiver(event.receiver);
       const incomingTrack = event.track;
       if (incomingTrack) {
         const existingTracks = record.remoteStream.getTracks();
@@ -822,7 +1037,7 @@ export class VoiceMesh {
       video.style.left = '-9999px';
       document.body.appendChild(video);
       record.mediaEl = video;
-      this.applyPreferredSpeakerSink(video);
+      this.applyPreferredOutputSink(video, this.forceLoudspeaker);
     }
 
     const mediaEl = record.mediaEl;
@@ -839,7 +1054,7 @@ export class VoiceMesh {
       window.setTimeout(() => {
         if (!this.joined || record.mediaEl !== mediaEl) return;
         this.applyAudioSessionForVoice(this.noMic);
-        this.applyPreferredSpeakerSink(mediaEl);
+        this.applyPreferredOutputSink(mediaEl, this.forceLoudspeaker);
         if (mediaEl.paused) {
           mediaEl.play().catch(() => {});
         }
@@ -871,9 +1086,14 @@ export class VoiceMesh {
     record.makingOffer = true;
     record.lastAttemptAt = Date.now();
     try {
-      const offer = await record.pc.createOffer();
+      const rawOffer = await record.pc.createOffer();
+      const offer: RTCSessionDescriptionInit = {
+        ...rawOffer,
+        sdp: rawOffer.sdp ? tuneOpusSdp(rawOffer.sdp) : rawOffer.sdp,
+      };
       if (!this.joined || this.peers.get(peerUid) !== record) return;
       await record.pc.setLocalDescription(offer);
+      configureLowLatencySender(record.pc);
       record.offerSentAt = Date.now();
       await this.sendSignal(peerUid, {
         from: this.uid,
@@ -967,9 +1187,14 @@ export class VoiceMesh {
       record.remoteDescSet = true;
       await this.flushIceQueue(record);
 
-      const answer = await record.pc.createAnswer();
+      const rawAnswer = await record.pc.createAnswer();
+      const answer: RTCSessionDescriptionInit = {
+        ...rawAnswer,
+        sdp: rawAnswer.sdp ? tuneOpusSdp(rawAnswer.sdp) : rawAnswer.sdp,
+      };
       if (!this.joined || this.peers.get(peerUid) !== record) return;
       await record.pc.setLocalDescription(answer);
+      configureLowLatencySender(record.pc);
       await this.sendSignal(peerUid, {
         from: this.uid,
         fromJoinedAt: this.selfJoinedAt || undefined,
@@ -1036,19 +1261,29 @@ export class VoiceMesh {
   }
 
   private sampleSpeaking(): void {
+    const now = Date.now();
+    if (now - this.lastStatsSampleAt >= 1800) {
+      this.lastStatsSampleAt = now;
+      this.sampleRtcStats().catch(() => {});
+    }
+
     const speaking = new Set<string>();
     const buf = new Uint8Array(128);
 
-    if (!this.muted && this.localAnalyser) {
-      this.localAnalyser.getByteTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) {
-        const v = (buf[i] - 128) / 128;
-        sum += v * v;
-      }
-      const rms = Math.sqrt(sum / buf.length);
-      const speechThreshold = this.forceLoudspeaker ? 0.04 : 0.03;
-      if (rms > speechThreshold) {
+    if (!this.muted) {
+      if (this.localAnalyser) {
+        this.localAnalyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = (buf[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        const speechThreshold = this.forceLoudspeaker ? 0.04 : 0.03;
+        if (rms > speechThreshold) {
+          speaking.add(this.uid);
+        }
+      } else if (this.selfSpeakingFromStats) {
         speaking.add(this.uid);
       }
     }
@@ -1090,8 +1325,43 @@ export class VoiceMesh {
     if (!this.joined) return this.forceLoudspeaker;
 
     if (!this.noMic && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+      const preferredInputId = await this.findPreferredInputDevice(next);
       const existingTrack = this.localStream?.getAudioTracks()[0];
-      if (existingTrack && typeof existingTrack.applyConstraints === 'function') {
+      const currentSettings = existingTrack?.getSettings?.();
+      const shouldSwapInput =
+        Boolean(preferredInputId) && currentSettings?.deviceId !== preferredInputId;
+
+      if (shouldSwapInput) {
+        try {
+          const newStream = await this.acquireMicStream(next);
+          if (newStream) {
+            for (const track of newStream.getAudioTracks()) {
+              track.enabled = !this.muted;
+            }
+            const oldStream = this.localStream;
+            this.localStream = newStream;
+            this.setupLocalAnalyser(newStream);
+            const newTrack = newStream.getAudioTracks()[0];
+            if (newTrack) {
+              await Promise.all(
+                Array.from(this.peers.values()).map(async (record) => {
+                  const sender = record.pc
+                    .getSenders()
+                    .find((s) => !s.track || s.track.kind === 'audio');
+                  if (sender) {
+                    await sender.replaceTrack(newTrack).catch(() => {});
+                  }
+                })
+              );
+            }
+            if (oldStream) {
+              for (const t of oldStream.getTracks()) t.stop();
+            }
+          }
+        } catch {
+          // Fallback to updating constraints in-place
+        }
+      } else if (existingTrack && typeof existingTrack.applyConstraints === 'function') {
         await existingTrack
           .applyConstraints({
             echoCancellation: true,
@@ -1104,18 +1374,26 @@ export class VoiceMesh {
 
     this.applyAudioSessionForVoice(this.noMic);
 
-    // Refresh remote <video> sink routing without interrupting playback
+    // Flush remote <video> sink routing so mobile OS re-evaluates speakerphone vs earpiece output
     for (const record of this.peers.values()) {
       const el = record.mediaEl;
       if (!el) continue;
-      this.applyPreferredSpeakerSink(el);
-      if (el.paused) {
+      const stream = el.srcObject;
+      if (stream) {
         try {
-          await el.play();
+          el.pause();
         } catch {
-          this.onNeedsTapChange(true);
-          this.attachAutoUnlockListener();
+          // ignore
         }
+        el.srcObject = null;
+        el.srcObject = stream;
+      }
+      this.applyPreferredOutputSink(el, next);
+      try {
+        await el.play();
+      } catch {
+        this.onNeedsTapChange(true);
+        this.attachAutoUnlockListener();
       }
     }
 
@@ -1128,7 +1406,7 @@ export class VoiceMesh {
     let anyFailed = false;
     for (const record of this.peers.values()) {
       if (record.mediaEl) {
-        this.applyPreferredSpeakerSink(record.mediaEl);
+        this.applyPreferredOutputSink(record.mediaEl, this.forceLoudspeaker);
         try {
           await record.mediaEl.play();
         } catch {
@@ -1256,6 +1534,7 @@ export interface VoiceChatState {
   connectedPeers: number;
   otherVoicePeers: number;
   hasFailedPeer: boolean;
+  avgRttMs: number | null;
   join: () => Promise<void>;
   leave: () => Promise<void>;
   reconnect: () => Promise<void>;
@@ -1280,6 +1559,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     connectedPeers: 0,
     otherVoicePeers: 0,
     hasFailedPeer: false,
+    avgRttMs: null,
   });
 
   const meshRef = useRef<VoiceMesh | null>(null);
@@ -1290,7 +1570,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
       setSpeakingIds(new Set());
       setJoined(false);
       setNoMic(false);
-      setDiag({ connectedPeers: 0, otherVoicePeers: 0, hasFailedPeer: false });
+      setDiag({ connectedPeers: 0, otherVoicePeers: 0, hasFailedPeer: false, avgRttMs: null });
       return;
     }
 
@@ -1397,6 +1677,7 @@ export function useVoiceChat(db: Database | null, code: string | null, uid: stri
     connectedPeers: diag.connectedPeers,
     otherVoicePeers: diag.otherVoicePeers,
     hasFailedPeer: diag.hasFailedPeer,
+    avgRttMs: diag.avgRttMs,
     join,
     leave,
     reconnect,

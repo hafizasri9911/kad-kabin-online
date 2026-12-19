@@ -2,7 +2,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Smile } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-export const QUICK_EMOJIS = ['😂', '🔥', '😭', '💀', '😎', '👏', '🤡', '🙏'] as const;
+export const QUICK_EMOJIS = [
+  '😂', '🤣', '🔥', '😭', '💀',
+  '😱', '😎', '😏', '👏', '🙌',
+  '🤡', '😈', '😡', '🤬', '🥵',
+  '🥶', '🤯', '🤔', '👀', '🫣',
+  '🙏', '🫡', '🤝', '👍', '👎',
+  '💯', '🎉', '❤️',
+] as const;
 
 export interface EmojiBurst {
   id: string;
@@ -61,7 +68,7 @@ export function EmojiPickerButton({
             exit={{ opacity: 0, scale: 0.88, y: 6 }}
             transition={{ duration: 0.14 }}
             className={[
-              'absolute bottom-11 z-40 w-[200px] rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-emerald-300/35 p-2 shadow-[0_14px_34px_rgba(0,0,0,0.55)] grid grid-cols-4 gap-1.5',
+              'absolute bottom-11 z-40 w-[252px] max-w-[calc(100vw-24px)] max-h-[216px] overflow-y-auto rounded-2xl bg-emerald-950/95 backdrop-blur-md border border-emerald-300/35 p-2 shadow-[0_14px_34px_rgba(0,0,0,0.55)] grid grid-cols-5 gap-1.5',
               align === 'right' ? 'right-0' : 'left-0',
             ].join(' ')}
           >

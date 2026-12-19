@@ -86,6 +86,12 @@
           "$uid": {
             ".write": "auth != null && ((auth.uid === $uid && root.child('rooms').child($code).child('members').child(auth.uid).exists()) || root.child('rooms').child($code).child('meta/hostUid').val() === auth.uid)"
           }
+        },
+        "chat": {
+          ".read": "auth != null && root.child('rooms').child($code).child('members').child(auth.uid).exists()",
+          "$msgId": {
+            ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid && root.child('rooms').child($code).child('members').child(auth.uid).exists() && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 200"
+          }
         }
       }
     }

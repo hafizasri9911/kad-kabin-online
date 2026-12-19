@@ -695,12 +695,31 @@ export function resolveRound(state: GameState): GameState {
     };
   }
 
-  // Edge Case 2: If the round winner became Safe, pass lead in configured turnDirection to next active player
+  // Edge Case 2: If the round winner became Safe, pass lead to the still-active player
+  // who played the highest Lead Suit card on the table in this round; only fall back
+  // to turn order if no active player remains in the Lead Suit plays.
   const direction: TurnDirection = state.turnDirection ?? 'kiri';
   let nextLeaderIndex = players.findIndex((p) => p.id === nextLeaderId);
   if (nextLeaderIndex === -1 || players[nextLeaderIndex].status !== 'active') {
-    const fallbackIdx = nextLeaderIndex === -1 ? state.roundLeaderIndex : nextLeaderIndex;
-    nextLeaderIndex = getNextActivePlayerIndex(players, fallbackIdx, direction);
+    let highestActiveIdx = -1;
+    if (state.leadSuit) {
+      const leadPlaysDesc = state.tableCards
+        .filter((tp) => tp.card.suit === state.leadSuit)
+        .sort((a, b) => b.card.rank - a.card.rank);
+      for (const play of leadPlaysDesc) {
+        const idx = players.findIndex((p) => p.id === play.playerId);
+        if (idx !== -1 && players[idx].status === 'active') {
+          highestActiveIdx = idx;
+          break;
+        }
+      }
+    }
+    if (highestActiveIdx !== -1) {
+      nextLeaderIndex = highestActiveIdx;
+    } else {
+      const fallbackIdx = nextLeaderIndex === -1 ? state.roundLeaderIndex : nextLeaderIndex;
+      nextLeaderIndex = getNextActivePlayerIndex(players, fallbackIdx, direction);
+    }
   }
 
   const nextRound = state.roundNumber + 1;

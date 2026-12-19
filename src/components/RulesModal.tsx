@@ -101,7 +101,7 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
                     Pemain yang menamatkan pusingan dengan 0 kad diisytiharkan <span className="font-bold text-emerald-300">Selamat!</span> dan keluar daripada giliran.
                   </li>
                   <li>
-                    <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda membuat <span className="font-bold text-rose-300">Kabin!!</span> pada pusingan itu, anda belum selamat dan perlu mengutip kad di meja.
+                    <span className="font-bold text-white">Kes Khas:</span> Jika anda meletakkan kad terakhir sebagai kad tertinggi, tetapi pemain selepas anda membuat <span className="font-bold text-rose-300">Kabin!!</span> pada pusingan itu, anda belum selamat dan perlu mengutip kad di meja. Jika pusingan bersih dan pemenang terus <span className="font-bold text-emerald-300">Selamat!</span>, pemain aktif seterusnya dengan kad <span className="font-bold text-white">Bunga Semasa tertinggi di meja</span> akan memulakan pusingan baharu.
                   </li>
                   <li>
                     <span className="font-bold text-white">Surrender (Menyerah Kalah):</span> Tekan ikon bendera untuk menyerah kalah — permainan tamat serta-merta dengan anda dikira <span className="font-black text-rose-400">KALAH!</span> dan semua pemain lain dikira <span className="font-bold text-emerald-300">Selamat!</span>.

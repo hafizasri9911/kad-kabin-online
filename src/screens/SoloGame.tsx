@@ -156,8 +156,8 @@ export function SoloGame({ playerName, totalPlayers, onExit }: SoloGameProps) {
 
   const resolveDelay = useCallback(
     (resolution: RoundResolution): number => {
-      if (isFast) return 360;
-      return resolution.type === 'cut' ? 1500 : 1150;
+      if (isFast) return resolution.type === 'cut' ? 750 : 380;
+      return resolution.type === 'cut' ? 3200 : 1200;
     },
     [isFast]
   );

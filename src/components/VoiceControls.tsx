@@ -47,10 +47,14 @@ export function VoiceControls({ voice, compact = false }: VoiceControlsProps) {
   let canClickReconnect = false;
 
   if (voice.connectedPeers > 0) {
-    statusFull = `Live (${voice.connectedPeers + 1})`;
+    const highPing = voice.avgRttMs !== null && voice.avgRttMs > 280;
+    const rttText = voice.avgRttMs !== null ? ` • ${voice.avgRttMs}ms` : '';
+    statusFull = `Live (${voice.connectedPeers + 1})${!compact ? rttText : ''}`;
     statusShort = `${voice.connectedPeers + 1}`;
-    statusClasses = 'bg-emerald-900/90 border-emerald-300/45 text-emerald-100';
-    dotClasses = 'bg-emerald-400';
+    statusClasses = highPing
+      ? 'bg-amber-950/90 border-amber-400/55 text-amber-200'
+      : 'bg-emerald-900/90 border-emerald-300/45 text-emerald-100';
+    dotClasses = highPing ? 'bg-amber-400' : 'bg-emerald-400';
   } else if (voice.otherVoicePeers > 0 && voice.hasFailedPeer) {
     statusFull = 'Gagal P2P • Cuba Lagi';
     statusShort = '↻';

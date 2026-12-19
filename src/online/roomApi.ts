@@ -82,6 +82,15 @@ export interface EmojiPayload {
   ts: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  uid: string;
+  name: string;
+  avatarColor: string;
+  text: string;
+  ts: number;
+}
+
 const ADMIN_SESSION_PIN_KEY = 'kabin_admin_pin';
 
 export interface RoomMeta {
@@ -655,6 +664,27 @@ export async function sendEmojiReaction(
     ts: Date.now(),
   };
   await set(ref(db, `rooms/${code}/emojis/${uid}`), payload);
+}
+
+export async function sendChatMessage(
+  db: Database,
+  code: string,
+  uid: string,
+  name: string,
+  avatarColor: string,
+  rawText: string
+): Promise<void> {
+  const text = rawText.trim().slice(0, 160);
+  if (!text) {
+    throw new Error('Mesej tidak boleh kosong.');
+  }
+  await push(ref(db, `rooms/${code}/chat`), {
+    uid,
+    name: name.trim() || 'Pemain',
+    avatarColor: avatarColor || '#10b981',
+    text,
+    ts: Date.now(),
+  });
 }
 
 export function subscribeAdminInitialized(

@@ -13,6 +13,7 @@ import {
   recordOnlineGameResult,
   returnRoomToLobby,
   RoomPasswordRequiredError,
+  sendChatMessage,
   sendEmojiReaction,
   setBotCount,
   setRoomPassword,
@@ -147,6 +148,23 @@ describe.skipIf(!hasEmulator)('Firebase RTDB Security Rules', () => {
       set(ref(guest.db, `rooms/${code}/emojis/${hostUid}`), { id: 'e1', uid: hostUid, name: 'Ali', emoji: '😂', ts: 1 })
     ).rejects.toThrow();
     await expect(get(ref(impostor.db, `rooms/${code}/emojis`))).rejects.toThrow();
+
+    // Chat: member CAN send & read messages, CANNOT forge another uid, empty/oversized rejected, non-member blocked
+    await expect(
+      sendChatMessage(guest.db, code, guestUid, 'Budi', '#38bdf8', 'Jangan kabin!')
+    ).resolves.toBeUndefined();
+    const chatSnap = await get(ref(host.db, `rooms/${code}/chat`));
+    expect(chatSnap.exists()).toBe(true);
+    await expect(
+      push(ref(guest.db, `rooms/${code}/chat`), { uid: hostUid, name: 'Ali', avatarColor: '#10b981', text: 'palsu', ts: 1 })
+    ).rejects.toThrow();
+    await expect(
+      push(ref(guest.db, `rooms/${code}/chat`), { uid: guestUid, name: 'Budi', avatarColor: '#38bdf8', text: '', ts: 1 })
+    ).rejects.toThrow();
+    await expect(
+      push(ref(guest.db, `rooms/${code}/chat`), { uid: guestUid, name: 'Budi', avatarColor: '#38bdf8', text: 'a'.repeat(205), ts: 1 })
+    ).rejects.toThrow();
+    await expect(get(ref(impostor.db, `rooms/${code}/chat`))).rejects.toThrow();
 
     // Admin PIN & Delete Rules: first setup succeeds, PIN cannot be read or overwritten,
     // wrong PIN fails, non-admin (even Host!) cannot delete room, Admin CAN delete room

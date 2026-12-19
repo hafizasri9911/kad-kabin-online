@@ -5,10 +5,12 @@ import type { GameState, TransferMode } from '../engine/types';
 import { useGameSounds } from '../game/useGameSounds';
 import {
   mapScoreboardToPlayers,
+  type ChatMessage,
   type RoomMember,
   type RoomScoreboard,
 } from '../online/roomApi';
 import { sound } from '../utils/sound';
+import { ChatDrawer } from './ChatDrawer';
 import { DealAnimation } from './DealAnimation';
 import { EmojiFloatingFeed, type EmojiBurst } from './EmojiReactions';
 import { GameOverOverlay } from './GameOverOverlay';
@@ -35,10 +37,12 @@ interface GameTableProps {
   speakingIds?: Set<string>;
   voiceIds?: Set<string>;
   emojiBursts?: readonly EmojiBurst[];
+  chatMessages?: readonly ChatMessage[];
   scoreboard?: RoomScoreboard | null;
   roomMembers?: Record<string, RoomMember>;
   onPlayCard: (cardId: string) => void;
   onSendEmoji?: (emoji: string) => void;
+  onSendChat?: (text: string) => void;
   onRequestTransfer?: (targetId: string, mode: TransferMode) => void;
   onRespondTransfer?: (accept: boolean) => void;
   onCancelTransfer?: () => void;
@@ -62,10 +66,12 @@ export function GameTable({
   speakingIds,
   voiceIds,
   emojiBursts = [],
+  chatMessages = [],
   scoreboard = null,
   roomMembers,
   onPlayCard,
   onSendEmoji,
+  onSendChat,
   onRequestTransfer,
   onRespondTransfer,
   onCancelTransfer,
@@ -80,6 +86,11 @@ export function GameTable({
   const [showLog, setShowLog] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [lastReadChatId, setLastReadChatId] = useState<string | null>(null);
+  const [latestChatToast, setLatestChatToast] = useState<ChatMessage | null>(null);
+  const lastSeenChatToastIdRef = useRef<string | null>(null);
+  const chatInitRef = useRef(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
@@ -105,6 +116,42 @@ export function GameTable({
   useEffect(() => {
     setSelectedCardId(null);
   }, [view.currentTurnIndex, view.phase, view.roundNumber]);
+
+  // Track unread chat messages & show brief toast when someone else chats while drawer is closed
+  useEffect(() => {
+    const newest = chatMessages[chatMessages.length - 1];
+    if (!newest) return;
+    if (!chatInitRef.current) {
+      chatInitRef.current = true;
+      lastSeenChatToastIdRef.current = newest.id;
+      setLastReadChatId(newest.id);
+      return;
+    }
+    if (chatOpen) {
+      lastSeenChatToastIdRef.current = newest.id;
+      setLastReadChatId(newest.id);
+      setLatestChatToast(null);
+      return;
+    }
+    if (newest.id !== lastSeenChatToastIdRef.current && newest.uid !== myId) {
+      lastSeenChatToastIdRef.current = newest.id;
+      setLatestChatToast(newest);
+      const t = window.setTimeout(() => {
+        setLatestChatToast((cur) => (cur?.id === newest.id ? null : cur));
+      }, 4000);
+      return () => window.clearTimeout(t);
+    }
+  }, [chatMessages, chatOpen, myId]);
+
+  const unreadChatCount = useMemo(() => {
+    if (chatOpen || chatMessages.length === 0) return 0;
+    if (!lastReadChatId) {
+      return chatMessages.filter((m) => m.uid !== myId).length;
+    }
+    const idx = chatMessages.findIndex((m) => m.id === lastReadChatId);
+    if (idx === -1) return chatMessages.filter((m) => m.uid !== myId).length;
+    return chatMessages.slice(idx + 1).filter((m) => m.uid !== myId).length;
+  }, [chatMessages, chatOpen, lastReadChatId, myId]);
 
   const handleDealDone = useCallback(() => {
     setDealingGameId(null);
@@ -222,6 +269,18 @@ export function GameTable({
         resolution={view.resolution}
         humanCanCut={humanCanCut}
         onSendEmoji={onSendEmoji}
+        onOpenChat={
+          onSendChat
+            ? () => {
+                setChatOpen(true);
+                setLatestChatToast(null);
+                const newest = chatMessages[chatMessages.length - 1];
+                if (newest) setLastReadChatId(newest.id);
+              }
+            : undefined
+        }
+        unreadChatCount={unreadChatCount}
+        latestChatToast={latestChatToast}
       />
 
       <EmojiFloatingFeed bursts={emojiBursts} />
@@ -342,6 +401,15 @@ export function GameTable({
         scoreboard={scoreboard}
         onClose={() => setShowScoreboard(false)}
       />
+      {onSendChat && (
+        <ChatDrawer
+          open={chatOpen}
+          messages={chatMessages}
+          myId={myId}
+          onSend={onSendChat}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
       <RulesModal open={showRules} onClose={() => setShowRules(false)} />
       <RoundLogDrawer open={showLog} logs={view.logs} onClose={() => setShowLog(false)} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />

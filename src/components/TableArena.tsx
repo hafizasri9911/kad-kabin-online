@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Crown, Flame, Sparkles, Trash2 } from 'lucide-react';
-import { isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
+import { Crown, Flame, MessageSquare, Sparkles, Trash2 } from 'lucide-react';
+import { formatCard, isRedSuit, SUIT_LABEL_MS, SUIT_SYMBOL } from '../engine/deck';
 import { getHighestLeadPlay } from '../engine/rules';
 import type { GamePhase, Player, RoundResolution, Suit, TablePlay } from '../engine/types';
+import type { ChatMessage } from '../online/roomApi';
 import { CardBack } from './CardBack';
 import { EmojiPickerButton } from './EmojiReactions';
 import { FlipCard } from './FlipCard';
@@ -20,6 +21,9 @@ interface TableArenaProps {
   resolution: RoundResolution | null;
   humanCanCut: boolean;
   onSendEmoji?: (emoji: string) => void;
+  onOpenChat?: () => void;
+  unreadChatCount?: number;
+  latestChatToast?: ChatMessage | null;
 }
 
 export function TableArena({
@@ -33,10 +37,14 @@ export function TableArena({
   resolution,
   humanCanCut,
   onSendEmoji,
+  onOpenChat,
+  unreadChatCount = 0,
+  latestChatToast = null,
 }: TableArenaProps) {
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const opponents = getOpponentsInSeatOrder(players, myId);
   const highestPlay = getHighestLeadPlay(tableCards, leadSuit);
+  const cutPlay = tableCards.find((tp) => tp.isCut) ?? null;
 
   const isCompactCards = tableCards.length >= 6;
   const isMyTurn = currentTurnPlayer?.id === myId;
@@ -223,13 +231,19 @@ export function TableArena({
               className="absolute inset-x-3 bottom-2.5 z-30 flex justify-center pointer-events-none"
             >
               {resolution.type === 'cut' ? (
-                <div className="px-4 py-2 rounded-2xl bg-rose-600/95 border border-rose-300 shadow-[0_10px_28px_rgba(225,29,72,0.5)] text-center">
-                  <div className="flex items-center justify-center gap-1.5 text-white font-black text-sm tracking-wide">
-                    <Flame className="w-4 h-4 fill-amber-300 text-amber-300" />
-                    <span>KABIN!! • Kutip Semua Kad</span>
+                <div className="px-4 py-2 rounded-2xl bg-rose-600/95 border border-rose-300 shadow-[0_10px_28px_rgba(225,29,72,0.5)] text-center max-w-full">
+                  <div className="flex items-center justify-center gap-1.5 text-white font-black text-sm tracking-wide flex-wrap">
+                    <Flame className="w-4 h-4 fill-amber-300 text-amber-300 shrink-0" />
+                    <span>
+                      KABIN!!
+                      {cutPlay
+                        ? ` • ${playerMap.get(cutPlay.playerId)?.name ?? ''} (${formatCard(cutPlay.card)})`
+                        : ' • Kutip Semua Kad'}
+                    </span>
                   </div>
                   <p className="text-[11px] font-bold text-rose-100 mt-0.5">
-                    {playerMap.get(resolution.pickupPlayerId)?.name} kutip {resolution.pickupCount} kad &amp; mula pusingan seterusnya
+                    {playerMap.get(resolution.pickupPlayerId)?.name} kutip {resolution.pickupCount} kad
+                    {highestPlay ? ` (tertinggi: ${formatCard(highestPlay.card)})` : ''}
                   </p>
                 </div>
               ) : (
@@ -249,10 +263,54 @@ export function TableArena({
           )}
         </AnimatePresence>
 
-        {/* Quick Emoji Picker */}
-        {onSendEmoji && (
-          <div className="absolute bottom-2.5 right-2.5 z-20">
-            <EmojiPickerButton compact onSend={onSendEmoji} align="right" />
+        {/* Incoming Chat Toast (tappable to open drawer) */}
+        <AnimatePresence>
+          {latestChatToast && onOpenChat && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: 8, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ duration: 0.16 }}
+              onClick={onOpenChat}
+              className="absolute bottom-2.5 left-2.5 right-24 z-20 max-w-xs px-3 py-1.5 rounded-2xl bg-emerald-950/92 border border-emerald-300/35 shadow-lg text-left flex items-center gap-2 cursor-pointer"
+            >
+              <span
+                style={{ backgroundColor: latestChatToast.avatarColor }}
+                className="w-5 h-5 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center shrink-0"
+              >
+                {latestChatToast.name.charAt(0).toUpperCase()}
+              </span>
+              <span className="text-[11px] text-emerald-50 truncate">
+                <span className="font-extrabold text-amber-300">{latestChatToast.name}: </span>
+                {latestChatToast.text}
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Quick Emoji & Chat Buttons */}
+        {(onSendEmoji || onOpenChat) && (
+          <div className="absolute bottom-2.5 right-2.5 z-20 flex items-center gap-1.5">
+            {onOpenChat && (
+              <button
+                type="button"
+                onClick={onOpenChat}
+                aria-label="Sembang Teks"
+                title="Sembang Teks"
+                className="relative w-9 h-9 rounded-full bg-emerald-950/85 hover:bg-emerald-900 border border-emerald-300/45 text-emerald-100 shadow-lg flex items-center justify-center transition active:scale-95 cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {onSendEmoji && (
+              <EmojiPickerButton compact onSend={onSendEmoji} align="right" />
+            )}
           </div>
         )}
       </div>

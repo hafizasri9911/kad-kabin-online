@@ -1,7 +1,9 @@
 import {
   get,
+  limitToLast,
   onChildAdded,
   onValue,
+  query,
   ref,
   remove,
   type Database,
@@ -38,6 +40,7 @@ import {
   recordOnlineGameResult,
   returnRoomToLobby,
   sendAction,
+  sendChatMessage,
   sendEmojiReaction,
   sendSurrender,
   sendTransferCancel,
@@ -52,6 +55,7 @@ import {
   shuffleSeats,
   startGame,
   syncRoomListSummary,
+  type ChatMessage,
   type EmojiPayload,
   type RoomMember,
   type RoomMeta,
@@ -117,6 +121,7 @@ export interface OnlineRoomHook {
   view: GameState | null;
   presence: Record<string, boolean>;
   emojiBursts: EmojiBurst[];
+  chatMessages: ChatMessage[];
   scoreboard: RoomScoreboard | null;
   handLocked: boolean;
   hostOffline: boolean;
@@ -125,6 +130,7 @@ export interface OnlineRoomHook {
   roomDeleted: boolean;
   playMyCard: (cardId: string) => void;
   sendEmoji: (emoji: string) => void;
+  sendChat: (text: string) => void;
   requestTransfer: (targetId: string, mode: TransferMode) => void;
   respondTransfer: (accept: boolean) => void;
   cancelTransfer: () => void;
@@ -163,11 +169,13 @@ export function useOnlineRoom(
   const [kickedByHost, setKickedByHost] = useState(false);
   const [roomDeleted, setRoomDeleted] = useState(false);
   const [emojiBursts, setEmojiBursts] = useState<EmojiBurst[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [scoreboard, setScoreboard] = useState<RoomScoreboard | null>(null);
   const scoreboardRef = useRef<RoomScoreboard | null>(null);
   scoreboardRef.current = scoreboard;
   const seenEmojiIdsRef = useRef<Set<string>>(new Set());
   const emojiCooldownRef = useRef<number>(0);
+  const chatCooldownRef = useRef<number>(0);
   const emojiLoadedRef = useRef(false);
   const lastBotEmojiAtRef = useRef<number>(0);
   const botEmojiCountRef = useRef<number>(0);
@@ -267,7 +275,31 @@ export function useOnlineRoom(
       }
     });
 
-    return () => unsubEmojis();
+    const chatQuery = query(ref(db, `rooms/${code}/chat`), limitToLast(60));
+    const unsubChat = onValue(
+      chatQuery,
+      (snap) => {
+        const val = (snap.val() ?? {}) as Record<string, Omit<ChatMessage, 'id'>>;
+        const list: ChatMessage[] = Object.entries(val)
+          .filter(([, item]) => Boolean(item && item.text && item.uid))
+          .map(([id, item]) => ({
+            id,
+            uid: item.uid,
+            name: item.name || 'Pemain',
+            avatarColor: item.avatarColor || '#10b981',
+            text: item.text,
+            ts: item.ts ?? 0,
+          }))
+          .sort((a, b) => a.ts - b.ts);
+        setChatMessages(list);
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubEmojis();
+      unsubChat();
+    };
   }, [db, code, isMember]);
 
   // Subscribe to public state and private hand once we are a member
@@ -565,7 +597,7 @@ export function useOnlineRoom(
   }, [isHost, hostState?.pendingTransfer, hostState?.players, members]);
 
   const resolveDelay = useCallback((res: RoundResolution): number => {
-    return res.type === 'cut' ? 1500 : 1150;
+    return res.type === 'cut' ? 3200 : 1200;
   }, []);
 
   useGameDriver(hostState, setHostState, {
@@ -755,6 +787,21 @@ export function useOnlineRoom(
     syncRoomListSummary(db, code, meta, members).catch(() => {});
   }, [db, code, isHost, meta, members]);
 
+  const sendChat = useCallback(
+    (text: string) => {
+      const now = Date.now();
+      if (now - chatCooldownRef.current < 450) return;
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      chatCooldownRef.current = now;
+      const mem = membersRef.current[uid];
+      const myName = mem?.name ?? meta?.hostName ?? 'Pemain';
+      const avatarColor = mem?.avatarColor ?? '#10b981';
+      sendChatMessage(db, code, uid, myName, avatarColor, cleaned).catch(() => {});
+    },
+    [db, code, uid, meta?.hostName]
+  );
+
   const sendEmoji = useCallback(
     (emoji: string) => {
       const now = Date.now();
@@ -872,6 +919,7 @@ export function useOnlineRoom(
     view,
     presence,
     emojiBursts,
+    chatMessages,
     scoreboard,
     handLocked,
     hostOffline,
@@ -880,6 +928,7 @@ export function useOnlineRoom(
     roomDeleted,
     playMyCard,
     sendEmoji,
+    sendChat,
     requestTransfer,
     respondTransfer,
     cancelTransfer,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
@@ -9,6 +9,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  MessageSquare,
   Minus,
   Play,
   Plus,
@@ -20,6 +21,7 @@ import {
   Unlock,
   UserMinus,
 } from 'lucide-react';
+import { ChatDrawer } from '../components/ChatDrawer';
 import { EmojiFloatingFeed, EmojiPickerButton, type EmojiBurst } from '../components/EmojiReactions';
 import { ScoreboardModal } from '../components/ScoreboardModal';
 import { VoiceControls } from '../components/VoiceControls';
@@ -27,6 +29,7 @@ import type { BotDifficulty, TurnDirection } from '../engine/types';
 import { BOT_DIFFICULTY_OPTIONS } from '../game/settings';
 import {
   dedupeRoomMembers,
+  type ChatMessage,
   type RoomMember,
   type RoomMeta,
   type RoomScoreboard,
@@ -42,7 +45,9 @@ interface RoomLobbyProps {
   voice: VoiceChatState;
   scoreboard?: RoomScoreboard | null;
   emojiBursts?: readonly EmojiBurst[];
+  chatMessages?: readonly ChatMessage[];
   onSendEmoji?: (emoji: string) => void;
+  onSendChat?: (text: string) => void;
   onChangeBots: (count: number) => void;
   onChangeTurnDirection: (dir: TurnDirection) => void;
   onChangeBotDifficulty: (diff: BotDifficulty) => void;
@@ -62,7 +67,9 @@ export function RoomLobby({
   voice,
   scoreboard = null,
   emojiBursts = [],
+  chatMessages = [],
   onSendEmoji,
+  onSendChat,
   onChangeBots,
   onChangeTurnDirection,
   onChangeBotDifficulty,
@@ -74,10 +81,50 @@ export function RoomLobby({
 }: RoomLobbyProps) {
   const [copied, setCopied] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [lastReadChatId, setLastReadChatId] = useState<string | null>(null);
+  const [latestChatToast, setLatestChatToast] = useState<ChatMessage | null>(null);
+  const lastSeenChatToastIdRef = useRef<string | null>(null);
+  const chatInitRef = useRef(false);
   const [editingPassword, setEditingPassword] = useState(false);
   const [passwordDraft, setPasswordDraft] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const newest = chatMessages[chatMessages.length - 1];
+    if (!newest) return;
+    if (!chatInitRef.current) {
+      chatInitRef.current = true;
+      lastSeenChatToastIdRef.current = newest.id;
+      setLastReadChatId(newest.id);
+      return;
+    }
+    if (chatOpen) {
+      lastSeenChatToastIdRef.current = newest.id;
+      setLastReadChatId(newest.id);
+      setLatestChatToast(null);
+      return;
+    }
+    if (newest.id !== lastSeenChatToastIdRef.current && newest.uid !== uid) {
+      lastSeenChatToastIdRef.current = newest.id;
+      setLatestChatToast(newest);
+      const t = window.setTimeout(() => {
+        setLatestChatToast((cur) => (cur?.id === newest.id ? null : cur));
+      }, 4000);
+      return () => window.clearTimeout(t);
+    }
+  }, [chatMessages, chatOpen, uid]);
+
+  const unreadChatCount = useMemo(() => {
+    if (chatOpen || chatMessages.length === 0) return 0;
+    if (!lastReadChatId) {
+      return chatMessages.filter((m) => m.uid !== uid).length;
+    }
+    const idx = chatMessages.findIndex((m) => m.id === lastReadChatId);
+    if (idx === -1) return chatMessages.filter((m) => m.uid !== uid).length;
+    return chatMessages.slice(idx + 1).filter((m) => m.uid !== uid).length;
+  }, [chatMessages, chatOpen, lastReadChatId, uid]);
 
   const shareUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/?room=${code}` : `/?room=${code}`;
@@ -271,6 +318,28 @@ export function RoomLobby({
                 >
                   <Trophy className="w-3 h-3" />
                   <span>Rekod</span>
+                </button>
+              )}
+              {onSendChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatOpen(true);
+                    setLatestChatToast(null);
+                    const newest = chatMessages[chatMessages.length - 1];
+                    if (newest) setLastReadChatId(newest.id);
+                  }}
+                  aria-label="Sembang Teks"
+                  title="Sembang Teks"
+                  className="relative h-8 px-2.5 rounded-full bg-emerald-950/85 hover:bg-emerald-900 border border-emerald-300/45 text-emerald-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span>Chat</span>
+                  {unreadChatCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow">
+                      {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                    </span>
+                  )}
                 </button>
               )}
               {onSendEmoji && (
@@ -603,6 +672,38 @@ export function RoomLobby({
       </div>
 
       <EmojiFloatingFeed bursts={emojiBursts} />
+      {latestChatToast && onSendChat && (
+        <button
+          type="button"
+          onClick={() => {
+            setChatOpen(true);
+            setLatestChatToast(null);
+            const newest = chatMessages[chatMessages.length - 1];
+            if (newest) setLastReadChatId(newest.id);
+          }}
+          className="fixed bottom-4 left-4 right-4 max-w-md mx-auto z-40 px-3.5 py-2 rounded-2xl bg-emerald-950/95 border border-emerald-300/40 shadow-xl text-left flex items-center gap-2 cursor-pointer"
+        >
+          <span
+            style={{ backgroundColor: latestChatToast.avatarColor }}
+            className="w-5 h-5 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center shrink-0"
+          >
+            {latestChatToast.name.charAt(0).toUpperCase()}
+          </span>
+          <span className="text-xs text-emerald-50 truncate">
+            <span className="font-extrabold text-amber-300">{latestChatToast.name}: </span>
+            {latestChatToast.text}
+          </span>
+        </button>
+      )}
+      {onSendChat && (
+        <ChatDrawer
+          open={chatOpen}
+          messages={chatMessages}
+          myId={uid}
+          onSend={onSendChat}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
       <ScoreboardModal
         open={showScoreboard}
         scoreboard={scoreboard}

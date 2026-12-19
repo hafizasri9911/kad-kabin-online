@@ -318,9 +318,43 @@ describe('Standard Rounds, Potong & Edge Cases', () => {
 
     expect(state.players[0].status).toBe('safe');
     expect(state.players[0].safeOrder).toBe(1);
-    // Lead passes clockwise from index 0 (now safe) to index 1 (Amir)
+    // Lead passes to still-active player who played the HIGHEST Lead Suit card (Amir 9♦ > Siti 4♦)
     expect(state.players[state.roundLeaderIndex].id).toBe('player-bot-1');
     expect(state.expectedTurnPlayerIds).toEqual(['player-bot-1', 'player-bot-2']);
+  });
+
+  it('Edge Case 2b: passes lead to highest still-active Lead Suit player on table (not adjacent seat) in both kiri and kanan', () => {
+    for (const dir of ['kiri', 'kanan'] as const) {
+      let state = makeCustomState({
+        roundNumber: 5,
+        turnDirection: dir,
+        roundLeaderIndex: 0,
+        currentTurnIndex: 0,
+        leadSuit: null,
+        tableCards: [],
+        expectedTurnPlayerIds:
+          dir === 'kiri'
+            ? ['p-a', 'p-b', 'p-c', 'p-d']
+            : ['p-a', 'p-d', 'p-c', 'p-b'],
+        players: [
+          { id: 'p-a', name: 'A', isHuman: true, avatarColor: '#10b981', hand: [card('diamonds', 14)], status: 'active', safeOrder: null },
+          { id: 'p-b', name: 'B', isHuman: false, avatarColor: '#f59e0b', hand: [card('diamonds', 3), card('hearts', 2)], status: 'active', safeOrder: null },
+          { id: 'p-c', name: 'C', isHuman: false, avatarColor: '#ec4899', hand: [card('diamonds', 13), card('clubs', 7)], status: 'active', safeOrder: null },
+          { id: 'p-d', name: 'D', isHuman: false, avatarColor: '#38bdf8', hand: [card('diamonds', 6), card('spades', 8)], status: 'active', safeOrder: null },
+        ],
+      });
+
+      const order = state.expectedTurnPlayerIds;
+      state = playCard(state, order[0], 'diamonds-14'); // A plays last card (A♦)
+      state = playCard(state, order[1], dir === 'kiri' ? 'diamonds-3' : 'diamonds-6');
+      state = playCard(state, order[2], 'diamonds-13'); // C has next-highest card (K♦)!
+      state = playCard(state, order[3], dir === 'kiri' ? 'diamonds-6' : 'diamonds-3');
+
+      state = resolveRound(state);
+      expect(state.players.find((p) => p.id === 'p-a')?.status).toBe('safe');
+      // C played K♦ (2nd highest after A♦), so C leads regardless of seat adjacency/direction
+      expect(state.players[state.roundLeaderIndex].id).toBe('p-c');
+    }
   });
 
   it('Edge Case 3: cutter playing final card becomes Safe and ends game if only 1 active player remains', () => {
